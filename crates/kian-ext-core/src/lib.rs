@@ -106,16 +106,9 @@ mod tests {
     /// A minimal poll loop for the tests: an extension does not need a
     /// runtime to drive an always-ready future.
     fn block_on<F: Future>(future: F) -> F::Output {
-        use std::sync::Arc as StdArc;
-        use std::task::{Context, Poll, Wake, Waker};
+        use std::task::{Context, Poll, Waker};
 
-        struct NoopWake;
-        impl Wake for NoopWake {
-            fn wake(self: StdArc<Self>) {}
-        }
-
-        let waker = Waker::from(StdArc::new(NoopWake));
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
         let mut pinned = std::pin::pin!(future);
         match pinned.as_mut().poll(&mut cx) {
             Poll::Ready(value) => value,

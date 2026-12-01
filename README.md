@@ -4,14 +4,19 @@ Out-of-tree capability extensions for [kian](https://github.com/flyer103/kian-ru
 The runtime is a durable execution kernel; this repository carries the capability that is
 *policy and edge*, not kernel semantics.
 
-## The one rule
+## The dependency rule
 
 ```text
-kian-ext  --->  kian-abi  --->  kian-core (concepts, seam traits, hook ports)
-                          --->  kian-sdk  (frozen wire client)
+capability crate  -->  kian-abi  -->  kian-core (concepts, seam traits, hook ports)
+                                -->  kian-sdk  (frozen wire client)
+
+host binary       -->  kian-cli (the assembly crate)  +  capability crates
 ```
 
-- An extension depends on `kian-abi` and on no other kian crate.
+- A capability crate depends on `kian-abi` and on no other kian crate.
+- A **host binary** is the composition root of an installation: it links the kernel's assembly
+  crate (`kian-cli`), contributes its capability crates through `ExtensionHost`, and then runs.
+  That is the one named exception to the rule above, and it is confined to one binary.
 - The dependency is one-way: kian never depends on an extension.
 - An extension is optional. Without it the runtime behaves exactly as it does with it
   installed, minus that capability: the kernel's promises (durable execution, byte-exact
@@ -24,6 +29,12 @@ kian-ext  --->  kian-abi  --->  kian-core (concepts, seam traits, hook ports)
 | `crates/kian-ext-core` | Shared substrate: the hook-port wiring an extension implements
   (`NullHookBus` as the observe-nothing default, `ClosedSettleCtl` as the admit-nothing
   settle control). Later phases add one module per externalized capability. |
+| `crates/kian-ext-web` | The client-side web tools (`web_search` / `web_fetch`) as a
+  `kian-abi`-only `ToolProvider`, with its own config parsing and fail-closed key read (moved
+  out of the kernel per [ADR-098](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-098-extension-host-composition-root.md)). |
+| `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
+  kernel's opaque `extensions:` map, and serves the kernel assembly with this workspace's
+  capabilities installed. |
 
 ## Build
 
@@ -33,22 +44,43 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The `kian-abi` path dependency points at a sibling `kian` checkout (`../kian/crates/kian-abi`).
-That is the development-time shape; a published `kian-abi` release replaces it once the
-facade's version policy is settled.
+The `kian-abi` and `kian-cli` path dependencies point at a sibling `kian` checkout
+(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`). That is the development-time shape; a
+published release replaces it once the facade's version policy is settled.
+
+## Run
+
+```bash
+cargo run --release -p kian-ext-host -- serve --config /path/to/kian.yaml
+```
+
+The host takes the same config file as the `kian` binary and serves the same assembly. A
+capability that is configured in that file contributes its tool providers; a capability that is
+not configured contributes nothing, and the served tool list stays what the kernel alone mounts.
+The web tools are enabled by the host's block:
+
+```yaml
+extensions:
+  web:
+    api_key_env: DEEPSEEK_API_KEY
+    search:
+      max_results: 10
+```
+
+The kernel refuses the retired top-level `web:` key at load rather than silently dropping it.
 
 ## Capabilities and their phase
 
-| Phase | Capability | Where the kernel keeps its own semantics |
-|---|---|---|
-| P1 | Channels (WeChat/iLink, iMessage bridge, Lark, GitHub webhooks) | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
-| P1 | Declarative scheduling (cron) | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
-| P1 | Read surface and export (read-model, archive) | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
-| P1 | Economics and off-peak policies | cost projections and eligibility gates over kernel events, no kernel write |
-| P1 | Media and web tools | tools and providers, served to the loop through the extension's own tool provider |
-| P2 | Multi-agent bundle (Router/Worker, task board, evidence gate) | sessions and turns stay kernel primitives; the bundle composes them |
-| P3 | Jobs and self-evolution as an external conductor | a run is an ordinary session; the frozen plan, evidence pack and publish ladder live here |
-| P4 | Memory and dreaming (evaluated) | notes stay non-context events in the kernel; injection policy is the open seam |
+| Phase | Capability | Status | Where the kernel keeps its own semantics |
+|---|---|---|---|
+| P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
+| P1 | Channels (WeChat/iLink, iMessage bridge, Lark, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
+| P1 | Declarative scheduling (cron) | planned | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
+| P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
+| P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
+| P2 | Multi-agent bundle (Router/Worker, task board, evidence gate) | planned | sessions and turns stay kernel primitives; the bundle composes them |
+| P3 | Jobs and self-evolution as an external conductor | planned | a run is an ordinary session; the frozen plan, evidence pack and publish ladder live here |
+| P4 | Memory and dreaming (evaluated) | planned | notes stay non-context events in the kernel; injection policy is the open seam |
 
 ## Constraints
 
