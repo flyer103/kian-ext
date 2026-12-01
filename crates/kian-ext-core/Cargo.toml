@@ -1,0 +1,15 @@
+[package]
+name = "kian-ext-core"
+description = "Out-of-tree capability extensions for the kian runtime (channels, scheduling, read surface)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# The one and only kian edge an extension may have: the facade crate, never
+# an internal runtime crate. This keeps the dependency direction one-way --
+# kian never depends on an extension -- and lets the internal crate layout move
+# without breaking an extension (ADR-097 in the runtime repository).
+[dependencies]
+kian-abi = { path = "../../../kian/crates/kian-abi" }

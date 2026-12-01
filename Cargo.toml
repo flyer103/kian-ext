@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["crates/kian-ext-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/flyer103/kian-ext"
+rust-version = "1.85"
