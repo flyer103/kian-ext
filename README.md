@@ -118,18 +118,31 @@ LaunchAgent on a Mac that has no kian checkout.
 
 The gates above run in `.github/workflows/gates.yml` on every push to `main` and every pull
 request. Because crates reach the kernel through `../kian/crates/...`, the workflow checks this
-repository out at `kian-ext/` and the kernel at `kian/`, then runs cargo from `kian-ext/`:
+repository out at `kian-ext/` and the kernel at `kian/`, then runs cargo from `kian-ext/`.
 
-- `fmt` checks formatting on every change.
+- `fmt` checks formatting on every change. It is cheap and unconditional.
 - `scope` classifies the diff; a change that touches no crate cannot break the workspace, so
-  the build/clippy/test sweep only runs when it does. Any diff it cannot classify falls back
+  the build/lint/test sweep only runs when it does. Any diff it cannot classify falls back
   to the full sweep.
-- `gates` builds, runs clippy with `-D warnings`, and runs the workspace tests with
-  `--test-threads=1` (the harness suites spawn fixture peers and cannot share a two-core
-  runner).
+- `build` builds the workspace and runs clippy with `-D warnings`. Splitting the compile from
+  the tests fails a broken build once instead of once per test job, and populates the cache
+  the test jobs reuse.
+- `tests-fast` runs every crate except the host: the capability crates, the bundle and its
+  unit/integration suites.
+- `tests-host` runs the host's end-to-end suites, which boot the composition root (kernel +
+  `KianExtHost` + bundle) and dominate the wall clock; it gets its own job and its own
+  timeout.
+- Every suite runs with `--test-threads=1`: the harness suites spawn fixture peers and pace
+  themselves with short waits, and two concurrent tests on a two-core runner starve those
+  waits.
 - `kernel-drift` runs weekly and on demand against the pinned kernel without `--locked`, so a
   kernel seam change or version bump surfaces as a job to update the pin and the lock in a
   conscious change instead of a stale-lock failure on an unrelated pull request.
+
+Each job declares an explicit `timeout-minutes`. A timeout means the runner is too small for
+the suite we chose to keep, not that the code is broken; raise the budget deliberately rather
+than dropping coverage. The host job is the first to hit it: 35 integration test binaries boot the full
+assembly, so it is budgeted at 120 minutes where the rest of the sweep gets 60.
 
 The suite is not only unit tests. `crates/kian-ext-host/tests/serve_l3.rs` boots the full
 composition root — the kernel plus `KianExtHost` — against a mock provider and a local search
@@ -141,9 +154,28 @@ and a live run reports its honest outcome (a model-side failure stays a failure)
 
 The kernel revision is the repository variable `KIAN_EXT_KERNEL_REF` (Settings -> Secrets and
 variables -> Actions -> Variables), default `main`. While a kernel change is unmerged, set it
-to that branch; the host and the capability crates are developed against the kernel extension
-contract, so the pin is explicit. A private kernel checkout additionally needs the
-`KIAN_EXT_KERNEL_TOKEN` secret; a public one uses the workflow token.
+to that branch, or pass `kian_ref` to a manual run; the host and the capability crates are
+developed against the kernel extension contract, so the pin is explicit. `workflow_dispatch`
+also accepts `kian_ref` for a one-off probe without editing repository settings. A private
+kernel checkout additionally needs the `KIAN_EXT_KERNEL_TOKEN` secret; a public one uses the
+workflow token, and `KIAN_EXT_KERNEL_REPOSITORY` overrides the default repository coordinate.
+
+## Live verification
+
+The external-binary leg is opt-in by environment variable so the default sweep stays
+hermetic, and the run's honest outcome is the evidence. The truth table as of the last live
+run (2026-12-02) is:
+
+| Harness | Command | Outcome |
+|---|---|---|
+| Codex | `KIAN_CODEX_BIN=$(command -v codex) cargo test -p kian-ext-codex --test live` | **positive** — `input/admitted` → `turn/start` → `assistant/message` (`text: "pong"`) → `turn/end` (`final_answer`) on the kernel event stream |
+| Claude | `KIAN_CLAUDE_BIN=$(command -v claude) cargo test -p kian-ext-claude --test live` | **honest failure** — the local Claude CLI was blocked on its login state, so the run ended at `turn/end` with `outcome: error` and no assistant message; the suite reports the failure rather than skipping it |
+| dsh | `KIAN_DSH_PEER="node $(pwd)/contrib/dsh-v0-peer/dsh-v0-peer.mjs" cargo test -p kian-ext-dsh --test live` | **peer protocol positive, model step error** — the v0 contract peer answered the handshake and forwarded frames, the model step returned an error, and the suite accepts that only as the honest `turn/end` `outcome: error` branch; a missing frame chain still fails it |
+
+A live suite that is not given its binary skips with a message naming the variable. A live
+suite that runs and cannot complete is a failure, not a skip: an unavailable model is a
+model-side error, never a pass. This is deliberate — the kernel's rule is that interrupted is
+not failed and a failed turn is not completed, and the harness leg measures the same thing.
 
 ## Run
 

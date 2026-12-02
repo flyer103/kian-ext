@@ -17,7 +17,12 @@
 #
 # Test parallelism: the harness driver suites spawn fixture peers and pace
 # themselves with short waits. Two concurrent tests on a two-core runner
-# starve those waits, so the suite runs with `--test-threads=1`.
+# starve those waits, so every suite runs with `--test-threads=1`.
+#
+# Runtime: the host's end-to-end suites (35 integration test binaries that boot the
+# assembly) dominate the sweep, so they run as their own job with their own
+# timeout. A timeout here means the runner is too small, not that the code
+# is broken: raise it deliberately rather than shrinking the suite.
 
 name: gates
 
@@ -51,6 +56,7 @@ jobs:
   # An unknown base falls back to the full sweep.
   scope:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -88,6 +94,7 @@ jobs:
 
   fmt:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out the extension workspace
         uses: actions/checkout@v4
@@ -106,11 +113,14 @@ jobs:
       - run: cargo fmt --all -- --check
         working-directory: kian-ext
 
-  gates:
+  # Build and lint only. Splitting the compile from the tests means a broken
+  # build fails fast once instead of in every test shard, and the test jobs
+  # reuse the cache this job populated.
+  build:
     needs: scope
     if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Check out the extension workspace
         uses: actions/checkout@v4
@@ -147,8 +157,66 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
         working-directory: kian-ext
-      - name: Test (workspace, serialized)
-        run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1
+
+  # Everything except the host's end-to-end binaries: the capability crates,
+  # the bundle and its unit/integration suites. Shares the build cache.
+  tests-fast:
+    needs: [scope, build]
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the extension workspace
+        uses: actions/checkout@v4
+        with:
+          path: kian-ext
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
+          path: kian
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "kian-ext, kian"
+          env-vars: |
+            CARGO_PROFILE_DEV_DEBUG
+            CARGO_PROFILE_TEST_DEBUG
+      - name: Test (all crates except the host)
+        run: cargo test --workspace --exclude kian-ext-host --locked --no-fail-fast -- --test-threads=1
+        working-directory: kian-ext
+
+  # The host's end-to-end suites boot the composition root (kernel + host +
+  # bundle) and dominate the wall clock, so they get their own job and
+  # timeout. `--no-fail-fast` reports every failing binary in one run.
+  tests-host:
+    needs: [scope, build]
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the extension workspace
+        uses: actions/checkout@v4
+        with:
+          path: kian-ext
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
+          path: kian
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "kian-ext, kian"
+          env-vars: |
+            CARGO_PROFILE_DEV_DEBUG
+            CARGO_PROFILE_TEST_DEBUG
+      - name: Test (host end-to-end suites, serialized)
+        run: cargo test -p kian-ext-host --locked --no-fail-fast -- --test-threads=1
         working-directory: kian-ext
 
   # Detects drift between this workspace and the kernel: runs against the
@@ -159,7 +227,7 @@ jobs:
   kernel-drift:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Check out the extension workspace
         uses: actions/checkout@v4
