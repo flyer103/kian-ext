@@ -118,6 +118,14 @@ repository out at `kian-ext/` and the kernel at `kian/`, then runs cargo from `k
   kernel seam change or version bump surfaces as a job to update the pin and the lock in a
   conscious change instead of a stale-lock failure on an unrelated pull request.
 
+The suite is not only unit tests. `crates/kian-ext-host/tests/serve_l3.rs` boots the full
+composition root — the kernel plus `KianExtHost` — against a mock provider and a local search
+endpoint, submits a turn whose tool call can only be served by the host-contributed `web_search`,
+and asserts the `tool/call` → `tool/result` → `assistant/message` → `session/ended` chain on the
+real SSE stream. The env-gated harness suites in `kian-ext-claude` / `kian-ext-codex` /
+`kian-ext-dsh` are the external-binary leg: they skip unless their `KIAN_*_BIN` variable is set,
+and a live run reports its honest outcome (a model-side failure stays a failure).
+
 The kernel revision is the repository variable `KIAN_EXT_KERNEL_REF` (Settings -> Secrets and
 variables -> Actions -> Variables), default `main`. While a kernel change is unmerged, set it
 to that branch; the host and the capability crates are developed against the kernel extension
