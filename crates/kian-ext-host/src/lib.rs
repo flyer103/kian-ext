@@ -4,12 +4,15 @@
 //! hands [`Server::from_config_with`] its [`KianExtHost`], and owns `main`
 //! and `serve`. The kernel binary itself carries no extension capability:
 //! with this host, `extensions.web:` mounts `web_search` / `web_fetch`, a
-//! `type: lark` channel is served by the lark transport and a `type: wechat`
-//! channel by the WeChat iLink transport (whose QR login also runs through
-//! `kian-ext-host wechat login`); without it those entries are inert
-//! (ADR-098/100/101/102).
+//! `type: lark` channel is served by the lark transport, a `type: wechat`
+//! channel by the WeChat iLink transport (whose QR login runs through
+//! `kian-ext-host wechat login`) and a `type: imessage` channel by the
+//! iMessage bridge transport (whose preflight is
+//! `kian-ext-host imessage check`); without it those entries are inert
+//! (ADR-098/100/101/102/103).
 
 pub mod channels;
+pub mod imessage_check;
 pub mod wechat_login;
 
 use std::sync::Arc;
@@ -19,6 +22,7 @@ use kian_cli::config::ServeConfig;
 use kian_cli::host::{ChannelContribution, ExtensionHost};
 use kian_cli::server::ServeError;
 
+pub use imessage_check::ImessageCheckArgs;
 pub use wechat_login::WechatLoginArgs;
 
 /// The extension host: it gives the kernel's opaque entries their meaning
@@ -42,17 +46,14 @@ impl ExtensionHost for KianExtHost {
     }
 
     fn channels(&self, config: &ServeConfig) -> Result<ChannelContribution, ServeError> {
-        let adapters = channels::adapters(config, |name| std::env::var(name).ok())?;
-        Ok(ChannelContribution {
-            adapters,
-            ..ChannelContribution::default()
-        })
+        channels::contribution(config, |name| std::env::var(name).ok())
     }
 
     fn secret_env_names(&self) -> Vec<String> {
         vec![
             channels::LARK_APP_ID_ENV.to_string(),
             channels::LARK_APP_SECRET_ENV.to_string(),
+            channels::IMESSAGE_TOKEN_ENV.to_string(),
         ]
     }
 }

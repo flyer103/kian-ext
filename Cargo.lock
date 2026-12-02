@@ -1132,6 +1132,7 @@ dependencies = [
  "kian-abi",
  "kian-cli",
  "kian-core",
+ "kian-ext-imessage",
  "kian-ext-lark",
  "kian-ext-web",
  "kian-ext-wechat",
@@ -1141,6 +1142,22 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "kian-ext-imessage"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "kian-abi",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

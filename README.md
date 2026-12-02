@@ -45,9 +45,15 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   [ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)):
   it parses its own `wechat:` section, long-polls iLink, sends reply-only messages, and owns the
   `0600` credential file and the reply-token state file. |
+| `crates/kian-ext-imessage` | The iMessage channel transport as a `kian-abi`-only
+  `ChannelAdapter` over the macOS bridge HTTP ABI (moved out per
+  [ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)):
+  it parses its own `imessage:` section, long-polls the bridge, carries attachment rows onto the
+  media edge, and reads `KIAN_IMESSAGE_BRIDGE_TOKEN` fail-closed. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
-  capabilities installed, and exposes the moved channel CLI verbs (`wechat login`). |
+  capabilities installed, and exposes the moved channel CLI verbs (`wechat login`,
+  `imessage check`). |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
   kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
   contract stays in the kernel's
@@ -135,7 +141,8 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
 |---|---|---|---|
 | P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
-| P1 | iMessage bridge (macOS daemon) | **landed** | the kernel adapter, admission, dedupe and receipts stay in the kernel; the bridge owns the macOS side behind an unchanged HTTP ABI |
+| P1 | iMessage bridge (macOS daemon) | **landed** ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)) | the bridge owns the macOS side behind an unchanged HTTP ABI; the kernel keeps admission, dedupe and receipts |
+| P1 | iMessage channel transport + preflight | **landed** ([ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox, the untrusted policy and the answer gate stay in the kernel; the transport parses its own `imessage:` section and owns `imessage check` |
 | P1 | Lark channel transport | **landed** ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps Feishu events onto the seam and owns its cursor |
 | P1 | WeChat iLink channel transport + QR login | **landed** ([ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps iLink updates onto the seam and the host owns `wechat login` |
 | P1 | GitHub webhook channel | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |

@@ -11,15 +11,16 @@ use std::sync::Arc;
 
 use kian_cli::config::ServeConfig;
 use kian_cli::server::Server;
-use kian_ext_host::{KianExtHost, WechatLoginArgs};
+use kian_ext_host::{ImessageCheckArgs, KianExtHost, WechatLoginArgs};
 
-const USAGE: &str = "usage: kian-ext-host serve [--config <path>]\n       kian-ext-host wechat login [--config <path>] [--channel <name>] [--json]";
+const USAGE: &str = "usage: kian-ext-host serve [--config <path>]\n       kian-ext-host wechat login [--config <path>] [--channel <name>] [--json]\n       kian-ext-host imessage check [--config <path>] [--channel <name>] [--json]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => serve(&args[1..]),
         Some("wechat") => wechat(&args[1..]),
+        Some("imessage") => imessage(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -84,6 +85,74 @@ fn wechat(args: &[String]) -> ExitCode {
                 println!("{}", serde_json::json!({"status": "error", "error": e}));
             } else {
                 eprintln!("kian-ext-host: wechat login failed — {e}");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `kian-ext-host imessage check [--config <path>] [--channel <name>] [--json]`
+/// — the read-only iMessage bridge preflight (CHANNEL-IMESSAGE §7.1): it
+/// resolves the channel, proves the env-only bridge token, calls the bridge
+/// health, and reports the macOS gates (Full Disk Access, imsg rpc,
+/// Automation) plus the `watch.participants` ↔ `topics` diff. It never sends
+/// a message and never prints the token; any failed gate exits non-zero.
+fn imessage(args: &[String]) -> ExitCode {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("kian-ext-host: `imessage` requires a subcommand (check)\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if sub != "check" {
+        eprintln!("kian-ext-host: unknown imessage subcommand `{sub}`\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let mut check_args = ImessageCheckArgs::default();
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--config" => match iter.next() {
+                Some(p) => check_args.config = p.into(),
+                None => {
+                    eprintln!("kian-ext-host: --config requires a path\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--channel" => match iter.next() {
+                Some(c) => check_args.channel = Some(c.clone()),
+                None => {
+                    eprintln!("kian-ext-host: --channel requires a channel name\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--json" => check_args.json = true,
+            other => {
+                eprintln!("kian-ext-host: unknown imessage check option `{other}`\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("kian-ext-host: cannot start async runtime: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match runtime.block_on(kian_ext_host::imessage_check::run_check(&check_args)) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(report) => {
+            // Text mode already rendered a human report; JSON mode renders
+            // the machine-readable object (never the token).
+            if check_args.json {
+                println!("{report}");
+            } else {
+                eprint!("{report}");
             }
             ExitCode::from(2)
         }

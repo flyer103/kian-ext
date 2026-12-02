@@ -5,6 +5,7 @@ members = [
     "crates/kian-ext-web",
     "crates/kian-ext-lark",
     "crates/kian-ext-wechat",
+    "crates/kian-ext-imessage",
     "crates/kian-ext-imessage-bridge",
     "crates/kian-ext-host",
 ]
@@ -29,6 +30,7 @@ kian-ext-core = { path = "crates/kian-ext-core" }
 kian-ext-web = { path = "crates/kian-ext-web" }
 kian-ext-lark = { path = "crates/kian-ext-lark" }
 kian-ext-wechat = { path = "crates/kian-ext-wechat" }
+kian-ext-imessage = { path = "crates/kian-ext-imessage" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -40,6 +42,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 thiserror = "2"
 futures = "0.3"
+sha2 = "0.10"
 tracing-subscriber = { version = "0.3", default-features = false, features = [
     "fmt",
     "env-filter",

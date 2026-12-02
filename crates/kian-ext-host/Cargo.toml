@@ -16,6 +16,7 @@ kian-cli.workspace = true
 kian-ext-web.workspace = true
 kian-ext-lark.workspace = true
 kian-ext-wechat.workspace = true
+kian-ext-imessage.workspace = true
 kian-abi.workspace = true
 serde_yaml.workspace = true
 serde_json.workspace = true

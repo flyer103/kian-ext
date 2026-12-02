@@ -1,34 +1,39 @@
-//! Channel transports contributed by this host (ADR-100/101/102).
+//! Channel transports contributed by this host (ADR-100/101/102/103).
 //!
 //! The kernel keeps channel *semantics* (admission, dedupe, receipts, the
 //! outbox, routing); this crate keeps the per-platform *transport*. A
 //! translation unit below turns one opaque `superagent.channels.<name>:`
 //! section into an adapter, using only [`kian_abi`] seams.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kian_abi::seams::ChannelAdapter;
 use kian_cli::config::ServeConfig;
+use kian_cli::host::ChannelContribution;
 use kian_cli::server::ServeError;
 
 /// The Feishu/Lark app id, read from the environment (never kian.yaml).
 pub const LARK_APP_ID_ENV: &str = "KIAN_LARK_APP_ID";
 /// The Feishu/Lark app secret, read from the environment (never kian.yaml).
 pub const LARK_APP_SECRET_ENV: &str = "KIAN_LARK_APP_SECRET";
+/// The iMessage bridge token, read from the environment (never kian.yaml).
+pub const IMESSAGE_TOKEN_ENV: &str = "KIAN_IMESSAGE_BRIDGE_TOKEN";
 
 /// Build every contributed channel adapter from the config.
 ///
 /// `env` is injected so the translation is testable without touching the
 /// process environment. Unknown channel types are ignored: another host may
 /// claim them, and the kernel fails closed on a declared name nobody claims.
-pub fn adapters(
+pub fn contribution(
     config: &ServeConfig,
     env: impl Fn(&str) -> Option<String>,
-) -> Result<BTreeMap<String, Arc<dyn ChannelAdapter>>, ServeError> {
+) -> Result<ChannelContribution, ServeError> {
     let mut adapters: BTreeMap<String, Arc<dyn ChannelAdapter>> = BTreeMap::new();
+    let mut voice: BTreeSet<String> = BTreeSet::new();
+    let mut answer_types: BTreeSet<String> = BTreeSet::new();
     let Some(superagent) = config.superagent.as_ref() else {
-        return Ok(adapters);
+        return Ok(ChannelContribution::default());
     };
     for (name, channel) in &superagent.channels {
         if channel.channel_type != kian_ext_lark::LARK_CHANNEL_TYPE {
@@ -70,12 +75,50 @@ pub fn adapters(
             .map_err(|e| ServeError::Assembly(e.to_string()))?;
         adapters.insert(name.clone(), Arc::new(adapter));
     }
-    Ok(adapters)
+    for (name, channel) in &superagent.channels {
+        if channel.channel_type != kian_ext_imessage::IMESSAGE_CHANNEL_TYPE {
+            continue;
+        }
+        let section = channel.extension.get("imessage").ok_or_else(|| {
+            ServeError::Assembly(format!(
+                "superagent.channels `{name}` (type imessage): the out-of-tree imessage host owns the `imessage:` section, and it is missing"
+            ))
+        })?;
+        let section: kian_ext_imessage::config::ImessageSection =
+            serde_yaml::from_value(section.clone()).map_err(|e| {
+                ServeError::Assembly(format!("superagent.channels `{name}` (type imessage): {e}"))
+            })?;
+        let runtime = section
+            .to_runtime(name, env(IMESSAGE_TOKEN_ENV))
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        let adapter = kian_ext_imessage::ImessageChannel::new(name.clone(), runtime)
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        if section.voice {
+            voice.insert(name.clone());
+        }
+        answer_types.insert(kian_ext_imessage::IMESSAGE_CHANNEL_TYPE.to_string());
+        adapters.insert(name.clone(), Arc::new(adapter));
+    }
+    Ok(ChannelContribution {
+        adapters,
+        voice,
+        answer_types,
+        ..ChannelContribution::default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The adapter map the kernel would receive; voice/answer declarations
+    /// are asserted separately through the full contribution.
+    fn adapters(
+        config: &ServeConfig,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<BTreeMap<String, Arc<dyn ChannelAdapter>>, ServeError> {
+        contribution(config, env).map(|contribution| contribution.adapters)
+    }
 
     /// A minimal config without the superagent bundle.
     const BARE: &str = r#"listen: "127.0.0.1:7331"
@@ -206,6 +249,45 @@ superagent:
         let config = ServeConfig::parse(BARE).expect("config parses");
         let adapters = adapters(&config, lark_env).expect("no superagent, no adapters");
         assert!(adapters.is_empty());
+    }
+
+    fn imessage_channel_yaml() -> String {
+        "    imessage:\n      type: imessage\n      imessage:\n        bridge_url: \"http://127.0.0.1:9\"\n        topics:\n          \"+14155551212\": imessage\n"
+            .to_string()
+    }
+
+    fn imessage_env(name: &str) -> Option<String> {
+        (name == IMESSAGE_TOKEN_ENV).then(|| "fake-bridge-token".to_string())
+    }
+
+    #[test]
+    fn one_imessage_channel_becomes_one_adapter() {
+        let config = with_named_channel("imessage", &imessage_channel_yaml());
+        let contribution =
+            contribution(&config, imessage_env).expect("a complete imessage section builds");
+        assert_eq!(contribution.adapters.len(), 1);
+        assert!(contribution.adapters["imessage"].supports_delivery_idempotency());
+        assert!(contribution.voice.is_empty());
+        assert!(contribution.answer_types.contains("imessage"));
+    }
+
+    #[test]
+    fn a_voice_enabled_imessage_channel_opts_into_the_voice_edge() {
+        let channel = imessage_channel_yaml()
+            .replace("        topics:", "        voice: true\n        topics:");
+        let config = with_named_channel("imessage", &channel);
+        let contribution = contribution(&config, imessage_env).expect("the section builds");
+        assert!(contribution.voice.contains("imessage"));
+    }
+
+    #[test]
+    fn a_missing_imessage_section_refuses_boot() {
+        let config = with_named_channel("imessage", "    imessage:\n      type: imessage\n");
+        let Err(err) = adapters(&config, imessage_env) else {
+            panic!("an imessage channel without its section must refuse boot");
+        };
+        let err = err.to_string();
+        assert!(err.contains("owns the `imessage:` section"), "{err}");
     }
 
     fn write_wechat_credentials() -> std::path::PathBuf {
