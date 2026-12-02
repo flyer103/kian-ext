@@ -1,0 +1,21 @@
+[package]
+name = "kian-ext-web"
+description = "Out-of-tree client-side web tools (DeepSeek Search/Fetch) as an audited ToolProvider (ADR-098)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kian-abi.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+wiremock.workspace = true

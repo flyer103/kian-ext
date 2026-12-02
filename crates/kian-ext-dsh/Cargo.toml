@@ -1,0 +1,26 @@
+[package]
+name = "kian-ext-dsh"
+description = "dsh bridge: the LoopDriver that drives a dsh --profile sdk child process over stdio JSON-lines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# HARNESS-BRIDGE / ADR-010: dsh keeps its interaction model, kian owns
+# durability. The drain surface is the crate-local DshCtx port.
+
+[dependencies]
+kian-abi.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[[bin]]
+name = "kian-dsh-fixture-peer"
+path = "src/bin/kian-dsh-fixture-peer.rs"
+
+[dev-dependencies]
+uuid.workspace = true

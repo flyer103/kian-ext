@@ -1,0 +1,13 @@
+[package]
+name = "kian-ext-loop"
+description = "An out-of-tree loop driver over the drain port (ADR-105): the control flow of a drain, outside the kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kian-abi.workspace = true
+futures.workspace = true
+serde_json.workspace = true

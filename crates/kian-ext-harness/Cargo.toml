@@ -1,0 +1,24 @@
+[package]
+name = "kian-ext-harness"
+description = "Shared skeleton for external-harness bridges (LoopDriver state machine, approvals, fixtures)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# HARNESS-BRIDGE: the shared skeleton sits on the extension contract. Its only
+# kian edge is kian-abi; the drain surface is the crate-local BridgeCtx port,
+# implemented over Arc<dyn DrainAccess> by the extension host.
+
+[dependencies]
+kian-abi.workspace = true
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
