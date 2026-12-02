@@ -318,4 +318,4 @@ classification live here. This host contributes the named drivers through
 
 ## License
 
-Apache-2.0.
+Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
