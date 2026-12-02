@@ -1194,6 +1194,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kian-ext-loop"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "serde_json",
+]
+
+[[package]]
 name = "kian-ext-media"
 version = "0.1.0"
 dependencies = [

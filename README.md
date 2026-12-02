@@ -56,6 +56,7 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   [ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)):
   it owns the media HTTP client, writes synthesized audio through the kernel's artifact store,
   and parses its own `media:` section fail-closed. |
+| `crates/kian-ext-loop` | An out-of-tree loop driver over the kernel's drain port: the control flow inside a drain as an `ExtensionLoopDriver`, with the engine keeping the claim, the fencing CAS, the single end write and the recovery outcome (moved out per [ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)); it drives one recorded turn over a fake drain in its tests and names only `kian-abi` types. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
   capabilities installed, and exposes the moved channel CLI verbs (`wechat login`,
@@ -171,6 +172,7 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | P1 | Declarative scheduling (cron) | planned | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
 | P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
 | P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
+| P2 (prerequisite) | Out-of-tree loop driver (drain port) | **landed** ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)) | the engine keeps the claim, the fencing epoch, the `expectedSeq` CAS, the single atomic end write and recovery; a host driver owns only the control flow, and a contribution plus the `superagent:` bundle are refused together |
 | P2 | Multi-agent bundle (Router/Worker, task board, evidence gate) | planned | sessions and turns stay kernel primitives; the bundle composes them |
 | P3 | Jobs and self-evolution as an external conductor | planned | a run is an ordinary session; the frozen plan, evidence pack and publish ladder live here |
 | P4 | Memory and dreaming (evaluated) | planned | notes stay non-context events in the kernel; injection policy is the open seam |
