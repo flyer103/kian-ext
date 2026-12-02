@@ -175,7 +175,7 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | P2 (prerequisite) | Out-of-tree loop driver (drain port) | **landed** ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)) | the engine keeps the claim, the fencing epoch, the `expectedSeq` CAS, the single atomic end write and recovery; a host driver owns only the control flow, and a contribution plus the `superagent:` bundle are refused together |
 | P2 | Multi-agent bundle (Router/Worker, task board, evidence gate) | planned | sessions and turns stay kernel primitives; the bundle composes them |
 | P3 | Jobs and self-evolution as an external conductor | planned | a run is an ordinary session; the frozen plan, evidence pack and publish ladder live here |
-| P4 | Memory and dreaming (evaluated) | planned | notes stay non-context events in the kernel; injection policy is the open seam |
+| P4 | Memory and dreaming (evaluated) | **evaluated** ([ADR-110](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-110-memory-plane-stays-in-the-kernel.md)) | the note kind, its fold, the non-context rule, creation-time injection, the dream admission and idempotency keys, the injection caps and the frozen prompt stay kernel semantics; the only extractable layer is the read-time views, and it is not extracted |
 
 ## Constraints
 
