@@ -50,6 +50,12 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   [ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)):
   it parses its own `imessage:` section, long-polls the bridge, carries attachment rows onto the
   media edge, and reads `KIAN_IMESSAGE_BRIDGE_TOKEN` fail-closed. |
+| `crates/kian-ext-media` | The client-side media tools (`image_ocr` / `audio_transcribe` /
+  `speech_synthesize`) as a `kian-abi`-only `ToolProvider`, contributed through
+  `ExtensionHost::media` (moved out per
+  [ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)):
+  it owns the media HTTP client, writes synthesized audio through the kernel's artifact store,
+  and parses its own `media:` section fail-closed. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
   capabilities installed, and exposes the moved channel CLI verbs (`wechat login`,
@@ -69,9 +75,10 @@ cargo test --workspace
 ```
 
 The `kian-abi` and `kian-cli` path dependencies point at a sibling `kian` checkout
-(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`); `kian-core` and `kian-store` are dev-only
-path dependencies of the host, used by its integration tests. That is the development-time shape; a
-published release replaces it once the facade's version policy is settled.
+(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`); `kian-store` is a path dependency of the
+host (the media provider receives its `ArtifactStore`), and `kian-core` is used by its integration
+tests. That is the development-time shape; a published release replaces it once the facade's
+version policy is settled.
 
 `kian-ext-imessage-bridge` is the exception with no path dependency at all — it clones and builds
 independently (`cargo build -p kian-ext-imessage-bridge --release`), which is what lets it run as a
@@ -97,6 +104,20 @@ extensions:
 ```
 
 The kernel refuses the retired top-level `web:` key at load rather than silently dropping it.
+
+The media tools take a second contribution point, `ExtensionHost::media`, because they need the
+artifact store, which the assembly builds after the tool slot. The host parses the `media:` block
+(the kernel keeps it only as an opaque presence flag for shaping and the channel edge):
+
+```yaml
+artifacts:
+  dir: .kian/artifacts
+media:
+  base_url: https://api.deepseek.com
+  api_key_env: DEEPSEEK_API_KEY   # read at host assembly; missing = the host refuses startup
+```
+
+Run `kian-ext-host serve` to mount the three tools; the `kian` binary never mounts a media tool.
 
 Channel transports are assembled the same way. The lark transport is claimed when a channel of
 `type: lark` is declared; the host owns the `lark:` block's grammar, so the kernel keeps the
@@ -141,6 +162,7 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
 |---|---|---|---|
 | P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
+| P1 | Media tools (`image_ocr` / `audio_transcribe` / `speech_synthesize`) | **landed** ([ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)) | tool calls, results, spill, replay, the artifact store, the media/voice channel edges and `kian artifacts put` stay in the kernel; the provider and its `media:` block live here |
 | P1 | iMessage bridge (macOS daemon) | **landed** ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)) | the bridge owns the macOS side behind an unchanged HTTP ABI; the kernel keeps admission, dedupe and receipts |
 | P1 | iMessage channel transport + preflight | **landed** ([ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox, the untrusted policy and the answer gate stay in the kernel; the transport parses its own `imessage:` section and owns `imessage check` |
 | P1 | Lark channel transport | **landed** ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps Feishu events onto the seam and owns its cursor |

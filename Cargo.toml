@@ -6,6 +6,7 @@ members = [
     "crates/kian-ext-lark",
     "crates/kian-ext-wechat",
     "crates/kian-ext-imessage",
+    "crates/kian-ext-media",
     "crates/kian-ext-imessage-bridge",
     "crates/kian-ext-host",
 ]
@@ -31,6 +32,7 @@ kian-ext-web = { path = "crates/kian-ext-web" }
 kian-ext-lark = { path = "crates/kian-ext-lark" }
 kian-ext-wechat = { path = "crates/kian-ext-wechat" }
 kian-ext-imessage = { path = "crates/kian-ext-imessage" }
+kian-ext-media = { path = "crates/kian-ext-media" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

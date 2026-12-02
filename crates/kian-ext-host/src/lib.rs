@@ -9,7 +9,7 @@
 //! `kian-ext-host wechat login`) and a `type: imessage` channel by the
 //! iMessage bridge transport (whose preflight is
 //! `kian-ext-host imessage check`); without it those entries are inert
-//! (ADR-098/100/101/102/103).
+//! (ADR-098/100/101/102/103/104).
 
 pub mod channels;
 pub mod imessage_check;
@@ -49,13 +49,45 @@ impl ExtensionHost for KianExtHost {
         channels::contribution(config, |name| std::env::var(name).ok())
     }
 
-    fn secret_env_names(&self) -> Vec<String> {
-        vec![
+    /// The media tools take a dedicated contribution point: the kernel
+    /// builds the artifact store after tools(), so the store is handed in
+    /// here (ADR-104). A section that does not parse is a boot failure.
+    fn media(
+        &self,
+        config: &ServeConfig,
+        artifacts: Arc<kian_store::ArtifactStore>,
+    ) -> Result<Option<Arc<dyn ToolProvider>>, ServeError> {
+        let Some(value) = config.media.as_ref() else {
+            return Ok(None);
+        };
+        let section = media_section(value)?;
+        let api_key = std::env::var(section.api_key_env_name()).ok();
+        let runtime = section
+            .to_runtime(api_key)
+            .map_err(|e| ServeError::Assembly(format!("media: {e}")))?;
+        let tools = kian_ext_media::MediaTools::new(runtime, artifacts)
+            .map_err(|e| ServeError::Assembly(format!("media: {e}")))?;
+        Ok(Some(Arc::new(tools)))
+    }
+
+    fn secret_env_names(&self, config: &ServeConfig) -> Vec<String> {
+        let mut names = vec![
             channels::LARK_APP_ID_ENV.to_string(),
             channels::LARK_APP_SECRET_ENV.to_string(),
             channels::IMESSAGE_TOKEN_ENV.to_string(),
-        ]
+        ];
+        if let Some(value) = config.media.as_ref() {
+            if let Ok(section) = media_section(value) {
+                names.push(section.api_key_env_name().to_string());
+            }
+        }
+        names
     }
+}
+
+/// One parsed media: section (ADR-104).
+fn media_section(value: &serde_yaml::Value) -> Result<kian_ext_media::MediaSection, ServeError> {
+    serde_yaml::from_value(value.clone()).map_err(|e| ServeError::Assembly(format!("media: {e}")))
 }
 
 #[cfg(test)]
@@ -121,5 +153,133 @@ recovery:
         };
         let err = err.to_string();
         assert!(err.contains("extensions.web"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod media_contribution_tests {
+    use super::*;
+
+    /// VALID is private to the other test module; repeat the minimal shape.
+    const VALID: &str = r#"listen: "127.0.0.1:7331"
+storage:
+  sqlite: "/tmp/kian-ext-host-media-unit.sqlite"
+agent:
+  id: default
+  model_slots:
+    main:
+      provider: openai
+      model: gpt-test
+      fallback:
+        - provider: openai
+          model: gpt-fallback
+  tools: ["fs_read", "fs_write", "exec"]
+  budgets:
+    tokens: 100000
+providers:
+  openai:
+    base_url: "http://127.0.0.1:9/v1"
+    api_key_env: KIAN_API_KEY
+drain:
+  max_iterations: 8
+recovery:
+  budget:
+    tokens: 16
+    wall_clock_ms: 300000
+    retry_cost_tokens: 1
+  rules:
+    - class: rate_limited
+      action: {backoff_retry: {delay_ms: 500}}
+    - class: unknown
+      action: fail
+"#;
+
+    fn artifacts() -> Arc<kian_store::ArtifactStore> {
+        let dir =
+            std::env::temp_dir().join(format!("kian-ext-host-media-unit-{}", uuid::Uuid::new_v4()));
+        Arc::new(kian_store::ArtifactStore::open(dir).expect("artifact store"))
+    }
+
+    #[test]
+    fn an_absent_media_section_contributes_nothing() {
+        let config = ServeConfig::parse(VALID).expect("config parses");
+        assert!(
+            KianExtHost
+                .media(&config, artifacts())
+                .expect("no media means no failure")
+                .is_none()
+        );
+        assert!(
+            !KianExtHost
+                .secret_env_names(&config)
+                .iter()
+                .any(|name| name == "DEEPSEEK_API_KEY"),
+            "the default media key must not enter the redactor when no media section exists"
+        );
+    }
+
+    #[test]
+    fn a_media_section_becomes_the_three_tools() {
+        const KEY: &str = "KIAN_EXT_MEDIA_UNIT_KEY";
+        unsafe { std::env::set_var(KEY, "unit-key") };
+        let yaml = format!(
+            "{}media:
+  base_url: http://127.0.0.1:9
+  api_key_env: {}
+",
+            VALID, KEY
+        );
+        let config = ServeConfig::parse(&yaml).expect("config parses");
+        let tools = KianExtHost
+            .media(&config, artifacts())
+            .expect("a valid media section assembles")
+            .expect("media tools are contributed");
+        let mut names: Vec<String> = tools.schemas().iter().map(|s| s.name.clone()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["audio_transcribe", "image_ocr", "speech_synthesize"]
+        );
+        assert!(
+            KianExtHost
+                .secret_env_names(&config)
+                .iter()
+                .any(|name| name == KEY),
+            "the media key must enter the redactor"
+        );
+        unsafe { std::env::remove_var(KEY) };
+    }
+
+    #[test]
+    fn a_media_section_without_its_key_refuses_boot() {
+        const KEY: &str = "KIAN_EXT_MEDIA_UNIT_UNSET_KEY";
+        unsafe { std::env::remove_var(KEY) };
+        let yaml = format!(
+            "{}media:
+  api_key_env: {}
+",
+            VALID, KEY
+        );
+        let config = ServeConfig::parse(&yaml).expect("config parses");
+        let Err(err) = KianExtHost.media(&config, artifacts()) else {
+            panic!("a media section without its key must refuse boot");
+        };
+        let err = err.to_string();
+        assert!(err.contains("media:"), "{err}");
+        assert!(err.contains(KEY), "{err}");
+    }
+
+    #[test]
+    fn a_malformed_media_section_refuses_boot() {
+        let yaml = format!(
+            "{}media: 5
+",
+            VALID
+        );
+        let config = ServeConfig::parse(&yaml).expect("config parses");
+        let Err(err) = KianExtHost.media(&config, artifacts()) else {
+            panic!("a malformed media section must refuse boot");
+        };
+        assert!(err.to_string().contains("media:"), "{err}");
     }
 }

@@ -1019,7 +1019,6 @@ dependencies = [
  "kian-harness",
  "kian-llm",
  "kian-loop",
- "kian-media",
  "kian-memory",
  "kian-orchestrator",
  "kian-plugin",
@@ -1134,6 +1133,7 @@ dependencies = [
  "kian-core",
  "kian-ext-imessage",
  "kian-ext-lark",
+ "kian-ext-media",
  "kian-ext-web",
  "kian-ext-wechat",
  "kian-store",
@@ -1191,6 +1191,23 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "kian-ext-media"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "kian-store",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -1269,20 +1286,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "kian-media"
-version = "0.5.0"
-dependencies = [
- "futures",
- "kian-core",
- "kian-store",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
 ]
 
 [[package]]
