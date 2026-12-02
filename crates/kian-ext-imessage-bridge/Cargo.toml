@@ -1,0 +1,38 @@
+[package]
+name = "kian-ext-imessage-bridge"
+description = "macOS-side iMessage bridge: a loopback HTTP ABI over `imsg rpc` for the kian imessage channel (moved out of the runtime; CHANNEL-IMESSAGE §3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# CHANNEL-IMESSAGE §3: this binary is the only component that touches
+# macOS (chat.db under Full Disk Access, Messages.app under Automation).
+# It depends on no kian crate: the ABI is JSON over HTTP, so a different
+# bridge (a hosted Mac, a VM, another implementation) can replace it
+# without touching the server. Out of tree by decision ADR-099 in the
+# runtime repository; the ABI contract stays there (CHANNEL-IMESSAGE §3).
+
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+axum.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+
+[lib]
+name = "kian_imessage_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kian-imessage-bridge"
+path = "src/main.rs"

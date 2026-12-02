@@ -21,6 +21,10 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 - An extension is optional. Without it the runtime behaves exactly as it does with it
   installed, minus that capability: the kernel's promises (durable execution, byte-exact
   replay, cost-stable caching) are not delegated here.
+- A component whose only kernel contact is a documented wire/ABI contract may link **no kian
+  crate at all**. The macOS iMessage bridge is the first: the kernel reaches it over loopback
+  HTTP, so it moved here as a standalone daemon while the ABI contract stayed in the kernel
+  ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)).
 
 ## Layout
 
@@ -35,6 +39,11 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, and serves the kernel assembly with this workspace's
   capabilities installed. |
+| `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
+  kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
+  contract stays in the kernel's
+  [CHANNEL-IMESSAGE §3](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-IMESSAGE.md#3-the-bridge)
+  (moved out per [ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)). |
 
 ## Build
 
@@ -47,6 +56,10 @@ cargo test --workspace
 The `kian-abi` and `kian-cli` path dependencies point at a sibling `kian` checkout
 (`../kian/crates/kian-abi`, `../kian/crates/kian-cli`). That is the development-time shape; a
 published release replaces it once the facade's version policy is settled.
+
+`kian-ext-imessage-bridge` is the exception with no path dependency at all — it clones and builds
+independently (`cargo build -p kian-ext-imessage-bridge --release`), which is what lets it run as a
+LaunchAgent on a Mac that has no kian checkout.
 
 ## Run
 
@@ -74,7 +87,8 @@ The kernel refuses the retired top-level `web:` key at load rather than silently
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
 |---|---|---|---|
 | P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
-| P1 | Channels (WeChat/iLink, iMessage bridge, Lark, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
+| P1 | iMessage bridge (macOS daemon) | **landed** | the kernel adapter, admission, dedupe and receipts stay in the kernel; the bridge owns the macOS side behind an unchanged HTTP ABI |
+| P1 | Channels (WeChat/iLink, Lark, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
 | P1 | Declarative scheduling (cron) | planned | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
 | P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
 | P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
