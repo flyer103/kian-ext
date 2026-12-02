@@ -1,6 +1,6 @@
 # kian-ext
 
-Out-of-tree capability extensions for [kian](https://github.com/flyer103/kian-runtime).
+Out-of-tree capability extensions for [kian-runtime](https://github.com/flyer103/kian-runtime).
 The runtime is a durable execution kernel; this repository carries the capability that is
 *policy and edge*, not kernel semantics.
 
@@ -13,15 +13,15 @@ capability crate  -->  kian-abi  -->  kian-core (concepts, seam traits, hook por
 host binary       -->  kian-cli (the assembly crate)  +  capability crates
 ```
 
-- A capability crate depends on `kian-abi` and on no other kian crate.
+- A capability crate depends on `kian-abi` and on no other crate of the kernel.
 - A **host binary** is the composition root of an installation: it links the kernel's assembly
   crate (`kian-cli`), contributes its capability crates through `ExtensionHost`, and then runs.
   That is the one named exception to the rule above, and it is confined to one binary.
-- The dependency is one-way: kian never depends on an extension.
+- The dependency is one-way: kian-runtime never depends on an extension.
 - An extension is optional. Without it the runtime behaves exactly as it does with it
   installed, minus that capability: the kernel's promises (durable execution, byte-exact
   replay, cost-stable caching) are not delegated here.
-- A component whose only kernel contact is a documented wire/ABI contract may link **no kian
+- A component whose only kernel contact is a documented wire/ABI contract may link **no kernel
   crate at all**. The macOS iMessage bridge is the first: the kernel reaches it over loopback
   HTTP, so it moved here as a standalone daemon while the ABI contract stayed in the kernel
   ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)).
@@ -91,7 +91,7 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   knobs, the `NO_PROXY`/key bootstrap and the boot helpers; a dev-dependency only, never part
   of a product graph. |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
-  kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
+  kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kernel crate; the ABI
   contract stays in the kernel's
   [CHANNEL-IMESSAGE §3](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-IMESSAGE.md#3-the-bridge)
   (moved out per [ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)). |
@@ -104,7 +104,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The `kian-abi` and `kian-cli` path dependencies point at a sibling `kian` checkout
+The `kian-abi` and `kian-cli` path dependencies point at a sibling clone of `kian-runtime`
 (`../kian/crates/kian-abi`, `../kian/crates/kian-cli`); `kian-store` is a path dependency of the
 host (the media provider receives its `ArtifactStore`), and `kian-core` is used by its integration
 tests. That is the development-time shape; a published release replaces it once the facade's
@@ -112,7 +112,7 @@ version policy is settled.
 
 `kian-ext-imessage-bridge` is the exception with no path dependency at all — it clones and builds
 independently (`cargo build -p kian-ext-imessage-bridge --release`), which is what lets it run as a
-LaunchAgent on a Mac that has no kian checkout.
+LaunchAgent on a Mac that has no kernel checkout.
 
 ## Continuous integration
 
@@ -312,7 +312,7 @@ classification live here. This host contributes the named drivers through
 ## Constraints
 
 - No new event kind: an extension can only use the kernel's event vocabulary and wire API.
-- Out-of-process extensions cannot append arbitrary events; their authority is what the kian
+- Out-of-process extensions cannot append arbitrary events; their authority is what the kernel
   API expresses.
 - Additive changes only on the wire; a breaking `kian-abi` change is a major version.
 
