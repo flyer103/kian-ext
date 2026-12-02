@@ -210,7 +210,10 @@ async fn self_evidence_writes_a_verifiable_pack() {
     assert_eq!(repo["commit"].as_str().map(str::len), Some(40), "{repo}");
     assert!(repo["error"].is_null(), "{repo}");
     let crates = repo["crates"].as_array().expect("crates");
-    assert!(crates.iter().any(|c| c["name"] == "kian-ext-host"), "{repo}");
+    assert!(
+        crates.iter().any(|c| c["name"] == "kian-ext-host"),
+        "{repo}"
+    );
 
     let inspect = read_json(&out.join("inspect.json"));
     assert_eq!(

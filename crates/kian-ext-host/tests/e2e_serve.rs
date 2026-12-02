@@ -368,10 +368,7 @@ async fn healthz_answers_from_the_process_alone() {
     assert_eq!(resp.status(), 200);
     let body: serde_json::Value = resp.json().await.expect("healthz json");
     assert_eq!(body["ok"], serde_json::json!(true));
-    assert_eq!(
-        body["version"],
-        serde_json::json!(kian_cli::VERSION)
-    );
+    assert_eq!(body["version"], serde_json::json!(kian_cli::VERSION));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -41,8 +41,8 @@
 //! mutating commands talk to a running `serve` via `POST /ops/rpc`.
 //! `--json` switches every command to its documented JSON schema.
 
-use std::process::ExitCode;
 use kian_ext_host::{ImessageCheckArgs, WechatLoginArgs};
+use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   kian serve [--config <path>]          run the kian server (default config: ./kian.yaml)
