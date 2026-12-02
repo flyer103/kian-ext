@@ -1127,13 +1127,20 @@ dependencies = [
 name = "kian-ext-host"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
  "kian-abi",
  "kian-cli",
+ "kian-core",
  "kian-ext-lark",
  "kian-ext-web",
+ "kian-ext-wechat",
+ "kian-store",
+ "serde_json",
  "serde_yaml",
  "tokio",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -1182,6 +1189,23 @@ dependencies = [
  "thiserror",
  "tokio",
  "wiremock",
+]
+
+[[package]]
+name = "kian-ext-wechat"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "kian-abi",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

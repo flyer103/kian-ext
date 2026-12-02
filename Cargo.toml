@@ -4,6 +4,7 @@ members = [
     "crates/kian-ext-core",
     "crates/kian-ext-web",
     "crates/kian-ext-lark",
+    "crates/kian-ext-wechat",
     "crates/kian-ext-imessage-bridge",
     "crates/kian-ext-host",
 ]
@@ -22,9 +23,12 @@ kian-abi = { path = "../kian/crates/kian-abi" }
 # The out-of-tree host binary is the composition root and may link the assembly
 # crate; capability crates never do (ADR-098).
 kian-cli = { path = "../kian/crates/kian-cli" }
+kian-core = { path = "../kian/crates/kian-core" }
+kian-store = { path = "../kian/crates/kian-store" }
 kian-ext-core = { path = "crates/kian-ext-core" }
 kian-ext-web = { path = "crates/kian-ext-web" }
 kian-ext-lark = { path = "crates/kian-ext-lark" }
+kian-ext-wechat = { path = "crates/kian-ext-wechat" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

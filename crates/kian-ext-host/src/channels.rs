@@ -1,4 +1,4 @@
-//! Channel transports contributed by this host (ADR-100/101).
+//! Channel transports contributed by this host (ADR-100/101/102).
 //!
 //! The kernel keeps channel *semantics* (admission, dedupe, receipts, the
 //! outbox, routing); this crate keeps the per-platform *transport*. A
@@ -50,6 +50,26 @@ pub fn adapters(
             .map_err(|e| ServeError::Assembly(e.to_string()))?;
         adapters.insert(name.clone(), Arc::new(adapter));
     }
+    for (name, channel) in &superagent.channels {
+        if channel.channel_type != kian_ext_wechat::WECHAT_CHANNEL_TYPE {
+            continue;
+        }
+        let section = channel.extension.get("wechat").ok_or_else(|| {
+            ServeError::Assembly(format!(
+                "superagent.channels `{name}` (type wechat): the out-of-tree wechat host owns the `wechat:` section, and it is missing"
+            ))
+        })?;
+        let section: kian_ext_wechat::config::WechatSection =
+            serde_yaml::from_value(section.clone()).map_err(|e| {
+                ServeError::Assembly(format!("superagent.channels `{name}` (type wechat): {e}"))
+            })?;
+        let runtime = section
+            .to_runtime(name)
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        let adapter = kian_ext_wechat::WechatChannel::new(name.clone(), runtime)
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        adapters.insert(name.clone(), Arc::new(adapter));
+    }
     Ok(adapters)
 }
 
@@ -89,8 +109,12 @@ recovery:
 "#;
 
     /// The superagent bundle pinned to mock providers, with the channel
-    /// section substituted in.
+    /// section substituted in and the subscription pinned to that channel.
     fn with_channels(channel: &str) -> ServeConfig {
+        with_named_channel("lark", channel)
+    }
+
+    fn with_named_channel(name: &str, channel: &str) -> ServeConfig {
         let yaml = format!(
             r#"{BARE}plugins: ["openai-compat", "local-tools", "superagent"]
 agents:
@@ -118,7 +142,7 @@ superagent:
   worker:
     agent: worker
   subscriptions:
-    - channel: lark
+    - channel: {name}
       match: always
       route: router
   channels:
@@ -182,5 +206,63 @@ superagent:
         let config = ServeConfig::parse(BARE).expect("config parses");
         let adapters = adapters(&config, lark_env).expect("no superagent, no adapters");
         assert!(adapters.is_empty());
+    }
+
+    fn write_wechat_credentials() -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("kian-ext-wechat-creds-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("credentials.json");
+        kian_ext_wechat::credentials::save(
+            &path,
+            &kian_ext_wechat::credentials::WechatCredentials::new(
+                "https://ilinkai.weixin.qq.com",
+                "fake-bot-token-1",
+                "fake-bot-1",
+                "fake-user-1",
+                1730000000000,
+            ),
+        )
+        .expect("write credential fixture");
+        path
+    }
+
+    fn wechat_channel_yaml(credentials: &std::path::Path) -> String {
+        format!(
+            "    wechat:\n      type: wechat\n      wechat:\n        api_base: \"http://127.0.0.1:9\"\n        credentials_file: \"{}\"\n        topics:\n          user-1: wechat\n",
+            credentials.display()
+        )
+    }
+
+    #[test]
+    fn one_wechat_channel_becomes_one_adapter() {
+        let credentials = write_wechat_credentials();
+        let config = with_named_channel("wechat", &wechat_channel_yaml(&credentials));
+        let adapters = adapters(&config, |_| None).expect("a complete wechat section builds");
+        assert_eq!(adapters.len(), 1);
+        assert!(!adapters["wechat"].supports_delivery_idempotency());
+    }
+
+    #[test]
+    fn a_missing_wechat_section_refuses_boot() {
+        let config = with_named_channel("wechat", "    wechat:\n      type: wechat\n");
+        let Err(err) = adapters(&config, |_| None) else {
+            panic!("a wechat channel without its section must refuse boot");
+        };
+        let err = err.to_string();
+        assert!(err.contains("owns the `wechat:` section"), "{err}");
+    }
+
+    #[test]
+    fn a_missing_wechat_credential_file_refuses_boot_naming_the_host_command() {
+        let config = with_named_channel(
+            "wechat",
+            "    wechat:\n      type: wechat\n      wechat:\n        credentials_file: /nonexistent/c.json\n        topics: {u1: wechat}\n",
+        );
+        let Err(err) = adapters(&config, |_| None) else {
+            panic!("a missing credential file must refuse boot");
+        };
+        let err = err.to_string();
+        assert!(err.contains("kian-ext-host wechat login"), "{err}");
     }
 }

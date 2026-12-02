@@ -1,65 +1,90 @@
-//! `kian-ext-host` — the out-of-tree composition root (ADR-098).
+//! `kian-ext-host` — the out-of-tree composition root's CLI (ADR-098).
 //!
-//! The binary links the kernel's assembly crate (`kian-cli`) as a library,
-//! hands [`Server::from_config_with`] its [`KianExtHost`], and owns `main`
-//! and `serve`. The kernel binary itself carries no extension capability:
-//! with this host, `extensions.web:` mounts `web_search` / `web_fetch` and a
-//! `type: lark` channel is served by the lark transport; without it those
-//! entries are inert (ADR-098/100/101).
-
-mod channels;
+//! `serve` hands the kernel's assembly crate this host's [`KianExtHost`]
+//! (see the library half); `wechat login` runs the out-of-tree transport's
+//! QR credential flow (ADR-102). The kernel binary itself carries no
+//! extension capability: without this host, `extensions.web:` and a
+//! `type: lark` / `type: wechat` channel are inert (ADR-098/100/101/102).
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use kian_abi::seams::ToolProvider;
 use kian_cli::config::ServeConfig;
-use kian_cli::host::{ChannelContribution, ExtensionHost};
-use kian_cli::server::{ServeError, Server};
+use kian_cli::server::Server;
+use kian_ext_host::{KianExtHost, WechatLoginArgs};
 
-const USAGE: &str = "usage: kian-ext-host serve [--config <path>]";
-
-/// The extension host: it gives the kernel's opaque entries their meaning
-/// back — `extensions.web:` mounts the web tools (ADR-057's tools, out of the
-/// kernel by ADR-098) and a `type: lark` channel gets its transport (ADR-101).
-struct KianExtHost;
-
-impl ExtensionHost for KianExtHost {
-    fn name(&self) -> &str {
-        "kian-ext"
-    }
-
-    fn tools(&self, config: &ServeConfig) -> Result<Vec<Arc<dyn ToolProvider>>, ServeError> {
-        let Some(value) = config.extensions.get("web") else {
-            return Ok(Vec::new());
-        };
-        let tools = kian_ext_web::tools_from_value(value)
-            .map_err(|e| ServeError::Assembly(format!("extensions.web: {e}")))?;
-        Ok(vec![Arc::new(tools)])
-    }
-
-    fn channels(&self, config: &ServeConfig) -> Result<ChannelContribution, ServeError> {
-        let adapters = channels::adapters(config, |name| std::env::var(name).ok())?;
-        Ok(ChannelContribution {
-            adapters,
-            ..ChannelContribution::default()
-        })
-    }
-
-    fn secret_env_names(&self) -> Vec<String> {
-        vec![
-            channels::LARK_APP_ID_ENV.to_string(),
-            channels::LARK_APP_SECRET_ENV.to_string(),
-        ]
-    }
-}
+const USAGE: &str = "usage: kian-ext-host serve [--config <path>]\n       kian-ext-host wechat login [--config <path>] [--channel <name>] [--json]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => serve(&args[1..]),
+        Some("wechat") => wechat(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `kian-ext-host wechat login [--config <path>] [--channel <name>] [--json]`
+/// — the WeChat iLink QR login (writes the channel's 0600 credential file;
+/// prints account/user ids, never the token; non-zero exit on any failure).
+fn wechat(args: &[String]) -> ExitCode {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("kian-ext-host: `wechat` requires a subcommand (login)\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if sub != "login" {
+        eprintln!("kian-ext-host: unknown wechat subcommand `{sub}`\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let mut login_args = WechatLoginArgs::default();
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--config" => match iter.next() {
+                Some(p) => login_args.config = p.into(),
+                None => {
+                    eprintln!("kian-ext-host: --config requires a path\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--channel" => match iter.next() {
+                Some(c) => login_args.channel = Some(c.clone()),
+                None => {
+                    eprintln!("kian-ext-host: --channel requires a channel name\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--json" => login_args.json = true,
+            other => {
+                eprintln!("kian-ext-host: unknown wechat login option `{other}`\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("kian-ext-host: cannot start async runtime: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match runtime.block_on(kian_ext_host::wechat_login::run_login(&login_args)) {
+        Ok(summary) => {
+            print!("{summary}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            if login_args.json {
+                println!("{}", serde_json::json!({"status": "error", "error": e}));
+            } else {
+                eprintln!("kian-ext-host: wechat login failed — {e}");
+            }
             ExitCode::from(2)
         }
     }
@@ -130,67 +155,4 @@ fn serve(args: &[String]) -> ExitCode {
         }
     });
     ExitCode::SUCCESS
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A minimal valid kernel config (the shape the kernel's own config tests
-    /// use), so the host is exercised against the real parser.
-    const VALID: &str = r#"listen: "127.0.0.1:7331"
-storage:
-  sqlite: "/tmp/kian-ext-host-test.sqlite"
-agent:
-  id: default
-  model_slots:
-    main:
-      provider: openai
-      model: gpt-test
-      fallback:
-        - provider: openai
-          model: gpt-fallback
-  tools: ["fs_read", "fs_write", "exec"]
-  budgets:
-    tokens: 100000
-providers:
-  openai:
-    base_url: "http://127.0.0.1:9/v1"
-    api_key_env: KIAN_API_KEY
-drain:
-  max_iterations: 8
-recovery:
-  budget:
-    tokens: 16
-    wall_clock_ms: 300000
-    retry_cost_tokens: 1
-  rules:
-    - class: rate_limited
-      action: {backoff_retry: {delay_ms: 500}}
-    - class: unknown
-      action: fail
-"#;
-
-    #[test]
-    fn an_absent_entry_contributes_nothing() {
-        let config = ServeConfig::parse(VALID).expect("config parses");
-        let tools = KianExtHost
-            .tools(&config)
-            .expect("a config without extensions is valid");
-        assert!(tools.is_empty());
-    }
-
-    #[test]
-    fn a_misconfigured_entry_refuses_boot() {
-        let yaml = format!(
-            "{}extensions:\n  web:\n    base_url: api.deepseek.com\n",
-            VALID
-        );
-        let config = ServeConfig::parse(&yaml).expect("config parses");
-        let Err(err) = KianExtHost.tools(&config) else {
-            panic!("a misconfigured web entry must refuse boot");
-        };
-        let err = err.to_string();
-        assert!(err.contains("extensions.web"), "{err}");
-    }
 }

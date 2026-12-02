@@ -40,9 +40,14 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   `ChannelAdapter` (moved out per [ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)):
   it parses its own `lark:` section (opaque to the kernel), polls chat history and sends replies
   over the Open APIs, and reads `KIAN_LARK_APP_ID` / `KIAN_LARK_APP_SECRET` fail-closed. |
+| `crates/kian-ext-wechat` | The WeChat iLink channel transport plus the QR credential flow as
+  `kian-abi`-only code (moved out per
+  [ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)):
+  it parses its own `wechat:` section, long-polls iLink, sends reply-only messages, and owns the
+  `0600` credential file and the reply-token state file. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
-  kernel's opaque `extensions:` map, and serves the kernel assembly with this workspace's
-  capabilities installed. |
+  kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
+  capabilities installed, and exposes the moved channel CLI verbs (`wechat login`). |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
   kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
   contract stays in the kernel's
@@ -58,7 +63,8 @@ cargo test --workspace
 ```
 
 The `kian-abi` and `kian-cli` path dependencies point at a sibling `kian` checkout
-(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`). That is the development-time shape; a
+(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`); `kian-core` and `kian-store` are dev-only
+path dependencies of the host, used by its integration tests. That is the development-time shape; a
 published release replaces it once the facade's version policy is settled.
 
 `kian-ext-imessage-bridge` is the exception with no path dependency at all — it clones and builds
@@ -104,6 +110,26 @@ superagent:
 The credentials are env-only and fail closed at host assembly; with the kernel binary alone the
 `type: lark` entry is refused, because no host claims it.
 
+The WeChat transport is claimed the same way, and its interactive login moved into the host binary
+(the kernel has no `wechat` subcommand):
+
+```yaml
+superagent:
+  channels:
+    wechat-ops:
+      type: wechat
+      wechat:                     # parsed by the host, not the kernel (ADR-102)
+        credentials_file: /path/to/wechat-credentials.json
+        topics: { "user@example.com": "ops" }
+```
+
+```bash
+cargo run --release -p kian-ext-host -- wechat login --config /path/to/kian.yaml
+```
+
+The QR flow writes the same `0600` JSON credential file the kernel contract describes; the file
+is read at host assembly, so a stale token pauses that channel exactly as before.
+
 ## Capabilities and their phase
 
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
@@ -111,7 +137,8 @@ The credentials are env-only and fail closed at host assembly; with the kernel b
 | P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
 | P1 | iMessage bridge (macOS daemon) | **landed** | the kernel adapter, admission, dedupe and receipts stay in the kernel; the bridge owns the macOS side behind an unchanged HTTP ABI |
 | P1 | Lark channel transport | **landed** ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps Feishu events onto the seam and owns its cursor |
-| P1 | Channels (WeChat/iLink, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
+| P1 | WeChat iLink channel transport + QR login | **landed** ([ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps iLink updates onto the seam and the host owns `wechat login` |
+| P1 | GitHub webhook channel | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
 | P1 | Declarative scheduling (cron) | planned | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
 | P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
 | P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
