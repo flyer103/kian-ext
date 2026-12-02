@@ -11,7 +11,9 @@
 //! `kian-ext-host imessage check`); without it those entries are inert
 //! (ADR-098/100/101/102/103/104).
 
+pub mod capture;
 pub mod channels;
+pub mod harnesses;
 pub mod imessage_check;
 pub mod wechat_login;
 
@@ -47,6 +49,17 @@ impl ExtensionHost for KianExtHost {
 
     fn channels(&self, config: &ServeConfig) -> Result<ChannelContribution, ServeError> {
         channels::contribution(config, |name| std::env::var(name).ok())
+    }
+
+    /// The named harness bridges (ADR-119): the kernel resolves the
+    /// `superagent.harness.*` sections into adapter-neutral launch plans and
+    /// keeps the selection and marker bytes; the host owns the drivers.
+    fn harnesses(
+        &self,
+        config: &ServeConfig,
+        hooks: &kian_plugin::hooks::HookBus,
+    ) -> Result<kian_cli::host::HarnessContribution, ServeError> {
+        harnesses::contribution(config, hooks)
     }
 
     /// The media tools take a dedicated contribution point: the kernel
@@ -294,5 +307,111 @@ recovery:
             panic!("a malformed media section must refuse boot");
         };
         assert!(err.to_string().contains("media:"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod harness_contribution_tests {
+    use super::*;
+
+    /// A full superagent config (router + worker + one mock channel), so the
+    /// kernel grammar and the harness validation run for real.
+    const VALID: &str = r#"listen: "127.0.0.1:7331"
+storage:
+  sqlite: "/tmp/kian-ext-host-harness-unit.sqlite"
+agent:
+  id: default
+  model_slots:
+    main:
+      provider: openai
+      model: gpt-test
+  tools: ["fs_read"]
+agents:
+  router:
+    id: router
+    version: 3
+    model_slots:
+      router:
+        provider: openai
+        model: gpt-router
+    tools: ["spawn_worker", "reply", "deliver_structured"]
+  worker:
+    id: worker
+    version: 7
+    model_slots:
+      main:
+        provider: openai
+        model: gpt-worker
+    tools: ["fs_read", "fs_write", "exec"]
+superagent:
+  router:
+    session_id: "11111111-1111-1111-1111-111111111111"
+    agent: router
+    slot: router
+  worker:
+    agent: worker
+    pinned_version: 7
+  subscriptions:
+    - channel: mock-im
+      match: always
+      route: router
+  channels:
+    mock-im:
+      type: mock-im
+providers:
+  openai:
+    base_url: "http://127.0.0.1:9/v1"
+    api_key_env: KIAN_API_KEY
+plugins: ["openai-compat", "local-tools", "superagent"]
+drain:
+  max_iterations: 8
+recovery:
+  budget:
+    tokens: 16
+    wall_clock_ms: 300000
+    retry_cost_tokens: 1
+  rules:
+    - class: rate_limited
+      action: {backoff_retry: {delay_ms: 500}}
+    - class: unknown
+      action: fail
+"#;
+
+    fn host_contribution(yaml: &str) -> kian_cli::host::HarnessContribution {
+        let config = ServeConfig::parse(yaml).expect("config parses");
+        KianExtHost
+            .harnesses(&config, &kian_plugin::hooks::HookBus::new())
+            .expect("a valid harness section assembles")
+    }
+
+    #[test]
+    fn no_harness_section_contributes_nothing() {
+        assert!(host_contribution(VALID).drivers.is_empty());
+    }
+
+    #[test]
+    fn a_declared_claude_harness_becomes_one_named_driver() {
+        let yaml = VALID.replace(
+            "superagent:\n",
+            "superagent:\n  harness:\n    claude:\n      command: /usr/bin/true\n",
+        );
+        let contributed = host_contribution(&yaml);
+        assert_eq!(
+            contributed.drivers.keys().cloned().collect::<Vec<_>>(),
+            vec!["claude".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_declared_codex_harness_becomes_one_named_driver() {
+        let yaml = VALID.replace(
+            "superagent:\n",
+            "superagent:\n  harness:\n    codex:\n      command: /usr/bin/true\n",
+        );
+        let contributed = host_contribution(&yaml);
+        assert_eq!(
+            contributed.drivers.keys().cloned().collect::<Vec<_>>(),
+            vec!["codex".to_owned()]
+        );
     }
 }

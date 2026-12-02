@@ -990,6 +990,7 @@ dependencies = [
 name = "kian-bundle"
 version = "0.5.0"
 dependencies = [
+ "axum",
  "chrono",
  "futures",
  "kian-claude",
@@ -1005,6 +1006,7 @@ dependencies = [
  "kian-plugin",
  "kian-store",
  "kian-superagent",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -1036,14 +1038,10 @@ dependencies = [
  "chrono-tz",
  "futures",
  "hmac",
- "kian-claude",
- "kian-codex",
  "kian-core",
  "kian-cron",
- "kian-dsh",
  "kian-endpoint",
  "kian-exec",
- "kian-harness",
  "kian-llm",
  "kian-loop",
  "kian-memory",
@@ -1143,10 +1141,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "kian-ext-claude"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "kian-ext-harness",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "kian-ext-codex"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "kian-ext-harness",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "kian-ext-core"
 version = "0.1.0"
 dependencies = [
  "kian-abi",
+]
+
+[[package]]
+name = "kian-ext-dsh"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "kian-ext-harness"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kian-abi",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1159,15 +1215,22 @@ dependencies = [
  "kian-bundle",
  "kian-cli",
  "kian-core",
+ "kian-ext-claude",
+ "kian-ext-codex",
+ "kian-ext-dsh",
+ "kian-ext-harness",
  "kian-ext-imessage",
  "kian-ext-lark",
  "kian-ext-media",
  "kian-ext-web",
  "kian-ext-wechat",
+ "kian-plugin",
  "kian-store",
+ "reqwest",
  "serde_json",
  "serde_yaml",
  "tokio",
+ "tracing",
  "tracing-subscriber",
  "uuid",
 ]

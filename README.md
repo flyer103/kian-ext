@@ -56,12 +56,27 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
   [ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)):
   it owns the media HTTP client, writes synthesized audio through the kernel's artifact store,
   and parses its own `media:` section fail-closed. |
+| `crates/kian-ext-harness` | The shared harness-bridge skeleton: the protocol-neutral session vocabulary
+  (`HarnessSession`, capabilities, approvals), the `BridgeDriver` loop state machine and its
+  drain-port mirror, plus the erased `ExtensionLoopDriver` wrapper the host hands the kernel
+  (moved out per [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)); it names only
+  `kian-abi` types. |
+| `crates/kian-ext-claude` | The Claude Code bridge adapter (projection-only: no `step/request`,
+  no cache accounting) over the skeleton, with its scripted fixture peer (moved out per
+  [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
+| `crates/kian-ext-codex` | The Codex app-server bridge adapter (JSON-RPC over stdio,
+  projection-only) over the skeleton, with its scripted fixture peer (moved out per
+  [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
+| `crates/kian-ext-dsh` | The dsh v0 bridge: its own loop driver, event mapping, tool/post port
+  and scripted fixture peer as `kian-abi`-only code (moved out per
+  [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
 | `crates/kian-ext-loop` | An out-of-tree loop driver over the kernel's drain port: the control flow inside a drain as an `ExtensionLoopDriver`, with the engine keeping the claim, the fencing CAS, the single end write and the recovery outcome (moved out per [ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)); it drives one recorded turn over a fake drain in its tests and names only `kian-abi` types. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
-  capabilities installed, links the kernel repository's `kian-bundle` and delegates
-  `ExtensionHost::assemble` to it (ADR-112/113), and exposes the moved channel CLI verbs
-  (`wechat login`, `imessage check`). |
+  capabilities installed, contributes the harness bridges through a capture proxy
+  (`ExtensionHost::harnesses`, ADR-119/122), links the kernel repository's `kian-bundle` and
+  delegates `ExtensionHost::assemble` to it (ADR-112/113), and exposes the moved channel CLI
+  verbs (`wechat login`, `imessage check`). |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
   kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
   contract stays in the kernel's
@@ -159,6 +174,33 @@ cargo run --release -p kian-ext-host -- wechat login --config /path/to/kian.yaml
 The QR flow writes the same `0600` JSON credential file the kernel contract describes; the file
 is read at host assembly, so a stale token pauses that channel exactly as before.
 
+Harness bridges are contributed the same way. A `superagent.harness.claude` / `.codex` / `.dsh`
+section is parsed by the kernel into an adapter-neutral launch plan (ADR-121); this host turns it
+into a driver, erases it behind the kernel's out-of-tree loop port and contributes it by name, so
+the kernel keeps the selection, the marker bytes and the honest end (ADR-119/122):
+
+```yaml
+superagent:
+  harness:
+    claude:
+      command: claude
+      args: ["--print"]
+      max_steps: 48
+    capture:                    # optional: the host serves the loopback recorder
+      max_body_bytes: 8388608
+  worker:
+    harness: claude
+```
+
+```bash
+cargo run --release -p kian-ext-host -- serve --config /path/to/kian.yaml
+```
+
+The capture listener is host-owned: adapters point their provider base URL at it, the body is
+recorded before it is forwarded, and an unrecordable request is refused rather than sent. Live
+smoke suites (`KIAN_CLAUDE_BIN` / `KIAN_CODEX_BIN` / `KIAN_DSH_BIN`) run in this repository; the
+kernel's own binary refuses a harness section it cannot mount.
+
 ## Capabilities and their phase
 
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
@@ -174,6 +216,14 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | P1 | Read surface and export (read-model, archive) | **kernel semantics** ([ADR-118](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-118-read-model-cost-and-off-peak-stay-in-the-kernel.md)) | versions, delta reads, verified snapshots, views and export-only archive are the serving form the kernel guarantees over the event stream; an extension consumes the export/SSE surface and owns its own eventual consistency |
 | P1 | Economics and off-peak policies | **kernel semantics** ([ADR-118](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-118-read-model-cost-and-off-peak-stay-in-the-kernel.md)) | the cost projection renders the frozen job-status/metrics read plane with no bundle assembled, and off-peak is an inbox eligibility decision that commits with the admitted row; an extension still picks its own `defer` and timing from outside |
 | P2 (prerequisite) | Out-of-tree loop driver (drain port) | **landed** ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)) | the engine keeps the claim, the fencing epoch, the `expectedSeq` CAS, the single atomic end write and recovery; a host driver owns only the control flow, and a contribution plus the `superagent:` bundle are refused together |
+| P2 | Harness bridges (Claude Code / Codex / dsh) + request capture | **landed**
+([ADR-119](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-119-harness-contribution-seam.md), [ADR-120](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-120-bundle-owned-capture-and-tool-pre-port.md),
+[ADR-121](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-121-adapter-neutral-harness-launch-plans.md), [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)) | the kernel keeps the
+`superagent.harness.*` grammar, its validation and error strings, per-agent selection, the
+`session/created.bridge` marker bytes, the advisory tool/pre port, admission and the honest
+end; the adapters, the shared skeleton, the request-capture listener and `request_bytes`
+classification live here. This host contributes the named drivers through
+`ExtensionHost::harnesses`, so the kernel binary alone refuses a harness section. |
 | P2 | Reference super-agent bundle assembly | **landed** ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md), [ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md)) | the host links the kernel repository's `kian-bundle` and delegates `ExtensionHost::assemble` to it, so a `superagent:` config served here boots the same Router/Worker bundle; the kernel keeps the drain, claim, fencing, end write, inbox, channels admission and receipts |
 | P2 | Multi-agent bundle policy (task board internals, evidence gate, delivery routing) | planned | sessions and turns stay kernel primitives; the bundle composes them |
 | P3 | Jobs and self-evolution as an external conductor | **landed** ([ADR-117](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-117-job-policy-in-the-bundle.md)) | the kernel exposes a `JobBundlePolicy` seam (wire, catalog install, one-time initialize, channel observer, worker tool scope) and names no job or selfdev type: the conductor, its store/port adapters, the trigger coordinator, the `kian job`/`kian self` verbs and the publish tool are the reference bundle's policy, mounted through that seam. This host serves them by linking `kian-bundle`; a host that contributes no policy keeps the honest unmounted-run path |

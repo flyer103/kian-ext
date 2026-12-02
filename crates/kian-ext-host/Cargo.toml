@@ -20,12 +20,23 @@ kian-ext-lark.workspace = true
 kian-ext-wechat.workspace = true
 kian-ext-imessage.workspace = true
 kian-ext-media.workspace = true
+kian-ext-harness.workspace = true
+kian-ext-claude.workspace = true
+kian-ext-codex.workspace = true
+kian-ext-dsh.workspace = true
+# The harness tool/pre port projects the process hook bus into the bridge skeleton.
+kian-plugin.workspace = true
+tracing.workspace = true
 kian-abi.workspace = true
 kian-store.workspace = true
 serde_yaml.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
+# The capture proxy: axum server, reqwest upstream, session-addressed sinks.
+axum.workspace = true
+reqwest.workspace = true
+uuid.workspace = true
 
 [[bin]]
 name = "kian-ext-host"
@@ -34,6 +45,4 @@ path = "src/main.rs"
 [dev-dependencies]
 kian-core.workspace = true
 kian-store.workspace = true
-axum.workspace = true
 futures.workspace = true
-uuid.workspace = true

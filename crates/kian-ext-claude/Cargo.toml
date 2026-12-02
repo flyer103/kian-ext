@@ -1,0 +1,26 @@
+[package]
+name = "kian-ext-claude"
+description = "Claude Code bridge adapter: stream-json child behind the shared bridge skeleton"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# HARNESS-BRIDGE: a protocol adapter plus spawn recipe on top of kian-ext-harness.
+
+[dependencies]
+kian-abi.workspace = true
+kian-ext-harness = { path = "../kian-ext-harness" }
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[[bin]]
+name = "kian-claude-fixture-peer"
+path = "src/bin/kian-claude-fixture-peer.rs"
+
+[dev-dependencies]
+uuid.workspace = true

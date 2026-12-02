@@ -10,6 +10,10 @@ members = [
     "crates/kian-ext-imessage-bridge",
     "crates/kian-ext-loop",
     "crates/kian-ext-host",
+    "crates/kian-ext-harness",
+    "crates/kian-ext-claude",
+    "crates/kian-ext-codex",
+    "crates/kian-ext-dsh",
 ]
 
 [workspace.package]
@@ -38,6 +42,13 @@ kian-ext-wechat = { path = "crates/kian-ext-wechat" }
 kian-ext-imessage = { path = "crates/kian-ext-imessage" }
 kian-ext-media = { path = "crates/kian-ext-media" }
 kian-ext-loop = { path = "crates/kian-ext-loop" }
+# The kernel's plugin hook contract facade: the out-of-tree harness port builds its
+# tool/pre view from the process hook bus (ADR-045/122).
+kian-plugin = { path = "../kian/crates/kian-plugin" }
+kian-ext-harness = { path = "crates/kian-ext-harness" }
+kian-ext-claude = { path = "crates/kian-ext-claude" }
+kian-ext-codex = { path = "crates/kian-ext-codex" }
+kian-ext-dsh = { path = "crates/kian-ext-dsh" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
