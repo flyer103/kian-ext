@@ -14,6 +14,8 @@ members = [
     "crates/kian-ext-claude",
     "crates/kian-ext-codex",
     "crates/kian-ext-dsh",
+    "crates/kian-bundle",
+    "crates/kian-testkit",
 ]
 
 [workspace.package]
@@ -32,8 +34,18 @@ kian-abi = { path = "../kian/crates/kian-abi" }
 kian-cli = { path = "../kian/crates/kian-cli" }
 # The reference super-agent bundle assembly (ADR-112/113): the host links it
 # and delegates ExtensionHost::assemble to it.
-kian-bundle = { path = "../kian/crates/kian-bundle" }
+kian-bundle = { path = "crates/kian-bundle" }
 kian-core = { path = "../kian/crates/kian-core" }
+kian-cron = { path = "../kian/crates/kian-cron" }
+kian-exec = { path = "../kian/crates/kian-exec" }
+kian-memory = { path = "../kian/crates/kian-memory" }
+hmac = "0.12"
+kian-sdk = { path = "../kian/crates/kian-sdk" }
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "postgres"] }
+kian-llm = { path = "../kian/crates/kian-llm" }
+kian-loop = { path = "../kian/crates/kian-loop" }
+kian-orchestrator = { path = "../kian/crates/kian-orchestrator" }
+kian-superagent = { path = "../kian/crates/kian-superagent" }
 kian-store = { path = "../kian/crates/kian-store" }
 kian-ext-core = { path = "crates/kian-ext-core" }
 kian-ext-web = { path = "crates/kian-ext-web" }

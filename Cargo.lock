@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "kian-bundle"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "futures",
@@ -1001,8 +1001,10 @@ dependencies = [
  "kian-plugin",
  "kian-store",
  "kian-superagent",
+ "kian-testkit",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "tokio",
  "tracing",
@@ -1163,11 +1165,14 @@ name = "kian-ext-host"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "futures",
+ "hmac",
  "kian-abi",
  "kian-bundle",
  "kian-cli",
  "kian-core",
+ "kian-exec",
  "kian-ext-claude",
  "kian-ext-codex",
  "kian-ext-dsh",
@@ -1177,15 +1182,27 @@ dependencies = [
  "kian-ext-media",
  "kian-ext-web",
  "kian-ext-wechat",
+ "kian-llm",
+ "kian-loop",
+ "kian-memory",
+ "kian-orchestrator",
  "kian-plugin",
+ "kian-sdk",
  "kian-store",
+ "kian-superagent",
+ "kian-testkit",
+ "kiand",
  "reqwest",
+ "serde",
  "serde_json",
  "serde_yaml",
+ "sha2",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -1416,6 +1433,36 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "kian-testkit"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "kian-bundle",
+ "kian-cli",
+ "kian-core",
+ "kian-store",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "kiand"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "kian-core",
+ "kian-endpoint",
+ "serde",
+ "serde_yaml",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

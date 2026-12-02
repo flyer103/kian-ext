@@ -74,9 +74,22 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
   capabilities installed, contributes the harness bridges through a capture proxy
-  (`ExtensionHost::harnesses`, ADR-119/122), links the kernel repository's `kian-bundle` and
-  delegates `ExtensionHost::assemble` to it (ADR-112/113), and exposes the moved channel CLI
-  verbs (`wechat login`, `imessage check`). |
+  (`ExtensionHost::harnesses`, ADR-119/122), links this workspace's `kian-bundle` and
+  delegates `ExtensionHost::assemble` to it (ADR-112/113, ADR-123), and exposes the moved
+  kernel verbs (`wechat login`, `imessage check`, `job ...`, `cron ...`, `self evidence`,
+  `self verify`). |
+| `crates/kian-bundle` | The reference super-agent bundle assembly: `BundleHost` over the
+  kernel's assembly seam, owning plugin registration, the loop construction, the cron policy
+  loop and its worktree executor, the job policy and the trigger coordinator, the job/self
+  verbs, the conductor store and port adapters, the publish tool and the harness mount
+  reconciliation (moved out of the kernel repository per
+  [ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md));
+  the kernel keeps every durable semantic (store tables, the ticks that consume its fields,
+  channel admission/receipts/outbox, read planes). |
+| `crates/kian-testkit` | Test-only e2e fixtures for this workspace (`publish = false`): the
+  scripted mock openai-compat provider, the `kian.yaml` writer with its drain/lease tuning
+  knobs, the `NO_PROXY`/key bootstrap and the boot helpers; a dev-dependency only, never part
+  of a product graph. |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
   kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
   contract stays in the kernel's
@@ -138,9 +151,13 @@ contract, so the pin is explicit. A private kernel checkout additionally needs t
 cargo run --release -p kian-ext-host -- serve --config /path/to/kian.yaml
 ```
 
-The host takes the same config file as the `kian` binary and serves the same assembly. A
-capability that is configured in that file contributes its tool providers; a capability that is
-not configured contributes nothing, and the served tool list stays what the kernel alone mounts.
+The host takes the same config file as the `kian` binary and serves the kernel assembly plus
+this workspace's reference bundle: a `superagent:` section boots the Router/Worker bundle here
+and is refused by the kernel-only `kian` binary. It also carries the bundle's operator verbs —
+`job list|status|run|resume|cancel`, `cron list|run-now|logs|rm`, `self evidence` and
+`self verify`. A capability that is configured in that file contributes its tool providers; a
+capability that is not configured contributes nothing, and the served tool list stays what the
+kernel alone mounts.
 The web tools are enabled by the host's block:
 
 ```yaml
@@ -255,9 +272,9 @@ kernel's own binary refuses a harness section it cannot mount.
 end; the adapters, the shared skeleton, the request-capture listener and `request_bytes`
 classification live here. This host contributes the named drivers through
 `ExtensionHost::harnesses`, so the kernel binary alone refuses a harness section. |
-| P2 | Reference super-agent bundle assembly | **landed** ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md), [ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md)) | the host links the kernel repository's `kian-bundle` and delegates `ExtensionHost::assemble` to it, so a `superagent:` config served here boots the same Router/Worker bundle; the kernel keeps the drain, claim, fencing, end write, inbox, channels admission and receipts |
+| P2 | Reference super-agent bundle assembly | **landed** ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md), [ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md), [ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md)) | this workspace's `crates/kian-bundle` owns the reference assembly and the host delegates `ExtensionHost::assemble` to it, so a `superagent:` config served here boots the Router/Worker bundle while a kernel-only `kian serve` refuses it; the kernel keeps the drain, claim, fencing, end write, inbox, channels admission and receipts |
 | P2 | Multi-agent bundle policy (task board internals, evidence gate, delivery routing) | planned | sessions and turns stay kernel primitives; the bundle composes them |
-| P3 | Jobs and self-evolution as an external conductor | **landed** ([ADR-117](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-117-job-policy-in-the-bundle.md)) | the kernel exposes a `JobBundlePolicy` seam (wire, catalog install, one-time initialize, channel observer, worker tool scope) and names no job or selfdev type: the conductor, its store/port adapters, the trigger coordinator, the `kian job`/`kian self` verbs and the publish tool are the reference bundle's policy, mounted through that seam. This host serves them by linking `kian-bundle`; a host that contributes no policy keeps the honest unmounted-run path |
+| P3 | Jobs and self-evolution as an external conductor | **landed** ([ADR-117](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-117-job-policy-in-the-bundle.md)) | the kernel exposes a `JobBundlePolicy` seam (wire, catalog install, one-time initialize, channel observer, worker tool scope) and names no job or selfdev type: the conductor, its store/port adapters, the trigger coordinator, the `job`/`self` verbs and the publish tool are the reference bundle's policy, mounted through that seam. This host serves them by linking its own `kian-bundle`; a host that contributes no policy keeps the honest unmounted-run path |
 | P4 | Memory and dreaming (evaluated) | **evaluated** ([ADR-110](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-110-memory-plane-stays-in-the-kernel.md)) | the note kind, its fold, the non-context rule, creation-time injection, the dream admission and idempotency keys, the injection caps and the frozen prompt stay kernel semantics; the only extractable layer is the read-time views, and it is not extracted |
 
 ## Constraints

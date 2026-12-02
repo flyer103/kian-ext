@@ -28,6 +28,7 @@ kian-ext-dsh.workspace = true
 kian-plugin.workspace = true
 tracing.workspace = true
 kian-abi.workspace = true
+kian-core.workspace = true
 kian-store.workspace = true
 serde_yaml.workspace = true
 serde_json.workspace = true
@@ -38,11 +39,29 @@ axum.workspace = true
 reqwest.workspace = true
 uuid.workspace = true
 
+kiand = { path = "../../../kian/crates/kiand" }
 [[bin]]
 name = "kian-ext-host"
 path = "src/main.rs"
 
+[[bin]]
+name = "kiand"
+path = "src/bin/kiand.rs"
+
 [dev-dependencies]
-kian-core.workspace = true
 kian-store.workspace = true
 futures.workspace = true
+kian-testkit = { path = "../kian-testkit" }
+kian-superagent.workspace = true
+kian-orchestrator.workspace = true
+kian-exec.workspace = true
+kian-llm.workspace = true
+kian-loop.workspace = true
+kian-sdk.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+wiremock.workspace = true
+kian-memory.workspace = true
+hmac.workspace = true
