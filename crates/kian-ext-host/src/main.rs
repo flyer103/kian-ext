@@ -1,28 +1,32 @@
 //! `kian-ext-host` — the out-of-tree composition root (ADR-098).
 //!
 //! The binary links the kernel's assembly crate (`kian-cli`) as a library,
-//! hands [`Server::from_config_with`] its [`WebHost`], and owns `main` and
-//! `serve`. The kernel binary itself carries no web tools: with this host,
-//! `extensions.web:` mounts `web_search` / `web_fetch`; without it the entry
-//! is inert.
+//! hands [`Server::from_config_with`] its [`KianExtHost`], and owns `main`
+//! and `serve`. The kernel binary itself carries no extension capability:
+//! with this host, `extensions.web:` mounts `web_search` / `web_fetch` and a
+//! `type: lark` channel is served by the lark transport; without it those
+//! entries are inert (ADR-098/100/101).
+
+mod channels;
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use kian_abi::seams::ToolProvider;
 use kian_cli::config::ServeConfig;
-use kian_cli::host::ExtensionHost;
+use kian_cli::host::{ChannelContribution, ExtensionHost};
 use kian_cli::server::{ServeError, Server};
 
 const USAGE: &str = "usage: kian-ext-host serve [--config <path>]";
 
-/// The web-tools host: it gives the kernel's opaque `extensions.web:` entry
-/// its meaning back (ADR-057's tools, out of the kernel by ADR-098).
-struct WebHost;
+/// The extension host: it gives the kernel's opaque entries their meaning
+/// back — `extensions.web:` mounts the web tools (ADR-057's tools, out of the
+/// kernel by ADR-098) and a `type: lark` channel gets its transport (ADR-101).
+struct KianExtHost;
 
-impl ExtensionHost for WebHost {
+impl ExtensionHost for KianExtHost {
     fn name(&self) -> &str {
-        "web"
+        "kian-ext"
     }
 
     fn tools(&self, config: &ServeConfig) -> Result<Vec<Arc<dyn ToolProvider>>, ServeError> {
@@ -32,6 +36,21 @@ impl ExtensionHost for WebHost {
         let tools = kian_ext_web::tools_from_value(value)
             .map_err(|e| ServeError::Assembly(format!("extensions.web: {e}")))?;
         Ok(vec![Arc::new(tools)])
+    }
+
+    fn channels(&self, config: &ServeConfig) -> Result<ChannelContribution, ServeError> {
+        let adapters = channels::adapters(config, |name| std::env::var(name).ok())?;
+        Ok(ChannelContribution {
+            adapters,
+            ..ChannelContribution::default()
+        })
+    }
+
+    fn secret_env_names(&self) -> Vec<String> {
+        vec![
+            channels::LARK_APP_ID_ENV.to_string(),
+            channels::LARK_APP_SECRET_ENV.to_string(),
+        ]
     }
 }
 
@@ -95,7 +114,7 @@ fn serve(args: &[String]) -> ExitCode {
     };
 
     runtime.block_on(async move {
-        let server = match Server::from_config_with(config, Arc::new(WebHost)).await {
+        let server = match Server::from_config_with(config, Arc::new(KianExtHost)).await {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("kian-ext-host: refusing to start — {e}");
@@ -155,7 +174,7 @@ recovery:
     #[test]
     fn an_absent_entry_contributes_nothing() {
         let config = ServeConfig::parse(VALID).expect("config parses");
-        let tools = WebHost
+        let tools = KianExtHost
             .tools(&config)
             .expect("a config without extensions is valid");
         assert!(tools.is_empty());
@@ -168,7 +187,7 @@ recovery:
             VALID
         );
         let config = ServeConfig::parse(&yaml).expect("config parses");
-        let Err(err) = WebHost.tools(&config) else {
+        let Err(err) = KianExtHost.tools(&config) else {
             panic!("a misconfigured web entry must refuse boot");
         };
         let err = err.to_string();

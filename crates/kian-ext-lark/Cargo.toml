@@ -1,0 +1,25 @@
+[package]
+name = "kian-ext-lark"
+description = "The Feishu/Lark channel transport, out of the kernel: an HTTP ChannelAdapter (ADR-100/101)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# A capability crate: it depends on the facade only, never on the assembly
+# crate (ADR-097/098). The kernel keeps the ChannelAdapter seam and the
+# channel semantics; this crate owns the Feishu protocol.
+[dependencies]
+kian-abi.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_yaml.workspace = true
+axum.workspace = true

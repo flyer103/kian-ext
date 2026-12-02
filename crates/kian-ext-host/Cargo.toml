@@ -14,7 +14,9 @@ rust-version.workspace = true
 [dependencies]
 kian-cli.workspace = true
 kian-ext-web.workspace = true
+kian-ext-lark.workspace = true
 kian-abi.workspace = true
+serde_yaml.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
 

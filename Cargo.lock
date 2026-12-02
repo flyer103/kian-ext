@@ -1129,7 +1129,9 @@ version = "0.1.0"
 dependencies = [
  "kian-abi",
  "kian-cli",
+ "kian-ext-lark",
  "kian-ext-web",
+ "serde_yaml",
  "tokio",
  "tracing-subscriber",
 ]
@@ -1149,6 +1151,22 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "kian-ext-lark"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "kian-abi",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

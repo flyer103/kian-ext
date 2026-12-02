@@ -36,6 +36,10 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 | `crates/kian-ext-web` | The client-side web tools (`web_search` / `web_fetch`) as a
   `kian-abi`-only `ToolProvider`, with its own config parsing and fail-closed key read (moved
   out of the kernel per [ADR-098](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-098-extension-host-composition-root.md)). |
+| `crates/kian-ext-lark` | The Feishu/Lark channel transport as a `kian-abi`-only
+  `ChannelAdapter` (moved out per [ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)):
+  it parses its own `lark:` section (opaque to the kernel), polls chat history and sends replies
+  over the Open APIs, and reads `KIAN_LARK_APP_ID` / `KIAN_LARK_APP_SECRET` fail-closed. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, and serves the kernel assembly with this workspace's
   capabilities installed. |
@@ -82,13 +86,32 @@ extensions:
 
 The kernel refuses the retired top-level `web:` key at load rather than silently dropping it.
 
+Channel transports are assembled the same way. The lark transport is claimed when a channel of
+`type: lark` is declared; the host owns the `lark:` block's grammar, so the kernel keeps the
+channel name, routing, trust, admission, dedupe, receipts and the outbox, and treats the block as
+opaque:
+
+```yaml
+superagent:
+  channels:
+    lark-im:
+      type: lark
+      lark:                       # parsed by the host, not the kernel (ADR-101)
+        topics: { "oc_xxxxxxxxxxxxxxxx": "team-im" }
+        poll_interval_ms: 2000
+```
+
+The credentials are env-only and fail closed at host assembly; with the kernel binary alone the
+`type: lark` entry is refused, because no host claims it.
+
 ## Capabilities and their phase
 
 | Phase | Capability | Status | Where the kernel keeps its own semantics |
 |---|---|---|---|
 | P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
 | P1 | iMessage bridge (macOS daemon) | **landed** | the kernel adapter, admission, dedupe and receipts stay in the kernel; the bridge owns the macOS side behind an unchanged HTTP ABI |
-| P1 | Channels (WeChat/iLink, Lark, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
+| P1 | Lark channel transport | **landed** ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)) | the seam, admission, dedupe, the `channel/delivered` receipt, the outbox and routing stay in the kernel; the transport maps Feishu events onto the seam and owns its cursor |
+| P1 | Channels (WeChat/iLink, GitHub webhooks) | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
 | P1 | Declarative scheduling (cron) | planned | a firing is an ordinary session input; the schedule cursor and DST/misfire policy live here |
 | P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
 | P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
