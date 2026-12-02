@@ -1,0 +1,194 @@
+# The extension workspace gates: fmt, build, clippy, test.
+#
+# Layout: capability crates reach the kernel through path dependencies
+# (`../kian/crates/...`), so the kernel checkout must sit beside this
+# repository. The workflow checks out this repository at `kian-ext/` and the
+# kernel at `kian/`, then runs cargo from `kian-ext/`.
+#
+# Kernel ref: the repository variable `KIAN_EXT_KERNEL_REF` (Settings ->
+# Secrets and variables -> Actions -> Variables) pins the kernel revision.
+# Default `main`; while a kernel change is unmerged, set it to that branch.
+# This workspace consumes the kernel extension contract, so it is tested
+# against a named kernel revision, not against whatever is newest.
+#
+# Cost policy: a diff that touches no crate (Markdown, LICENSE) cannot break
+# the workspace, so `scope` classifies the diff and the sweep only runs for a
+# code change. `fmt` is cheap and always runs.
+#
+# Test parallelism: the harness driver suites spawn fixture peers and pace
+# themselves with short waits. Two concurrent tests on a two-core runner
+# starve those waits, so the suite runs with `--test-threads=1`.
+
+name: gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # weekly kernel-drift probe (Mondays 03:00 Asia/Shanghai)
+    - cron: "0 19 * * 1"
+  workflow_dispatch:
+    inputs:
+      kian_ref:
+        description: Kernel ref to test against (defaults to the repository variable, then main)
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  NO_PROXY: 127.0.0.1,localhost
+
+jobs:
+  # Classifies the diff: `code=true` unless every changed path is a document.
+  # An unknown base falls back to the full sweep.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Classify the diff
+        run: |
+          set -euo pipefail
+          code=true
+          base=""
+          head=""
+          if [ "${{ github.event_name }}" = "push" ]; then
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --quiet origin "${{ github.base_ref }}"
+            base="origin/${{ github.base_ref }}"
+            head="${{ github.sha }}"
+          fi
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
+             && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$base" "$head")
+            echo "changed files:"
+            printf '%s\n' "$changed"
+            touched=$(printf '%s\n' "$changed" | sed '/^$/d' \
+              | grep -vE '^(docs/|design/)|[.]md$|^LICENSE$|^NOTICE$' || true)
+            if [ -z "$touched" ]; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code=$code"
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the extension workspace
+        uses: actions/checkout@v4
+        with:
+          path: kian-ext
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
+          path: kian
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+        working-directory: kian-ext
+
+  gates:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the extension workspace
+        uses: actions/checkout@v4
+        with:
+          path: kian-ext
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
+          path: kian
+      # The harness suites link large test binaries; free the preinstalled
+      # toolchains this repository never uses before the cache restore.
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          sudo apt-get clean
+          df -h /
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "kian-ext, kian"
+          env-vars: |
+            CARGO_PROFILE_DEV_DEBUG
+            CARGO_PROFILE_TEST_DEBUG
+      - name: Build
+        run: cargo build --workspace --locked
+        working-directory: kian-ext
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+        working-directory: kian-ext
+      - name: Test (workspace, serialized)
+        run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1
+        working-directory: kian-ext
+
+  # Detects drift between this workspace and the kernel: runs against the
+  # kernel ref pinned above without `--locked`, so a kernel version bump or a
+  # changed seam rebuilds and updates the lock here instead of failing on a
+  # stale lock. Scheduled or manual only: a drift failure is a signal to
+  # update the pin and the lock in a conscious change, not a per-PR gate.
+  kernel-drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the extension workspace
+        uses: actions/checkout@v4
+        with:
+          path: kian-ext
+      - name: Check out the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
+          path: kian
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          sudo apt-get clean
+          df -h /
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "kian-ext, kian"
+          env-vars: |
+            CARGO_PROFILE_DEV_DEBUG
+            CARGO_PROFILE_TEST_DEBUG
+      - name: Build against the pinned kernel
+        run: cargo build --workspace
+        working-directory: kian-ext
+      - name: Test against the pinned kernel (serialized)
+        run: cargo test --workspace --no-fail-fast -- --test-threads=1
+        working-directory: kian-ext

@@ -101,6 +101,29 @@ version policy is settled.
 independently (`cargo build -p kian-ext-imessage-bridge --release`), which is what lets it run as a
 LaunchAgent on a Mac that has no kian checkout.
 
+## Continuous integration
+
+The gates above run in `.github/workflows/gates.yml` on every push to `main` and every pull
+request. Because crates reach the kernel through `../kian/crates/...`, the workflow checks this
+repository out at `kian-ext/` and the kernel at `kian/`, then runs cargo from `kian-ext/`:
+
+- `fmt` checks formatting on every change.
+- `scope` classifies the diff; a change that touches no crate cannot break the workspace, so
+  the build/clippy/test sweep only runs when it does. Any diff it cannot classify falls back
+  to the full sweep.
+- `gates` builds, runs clippy with `-D warnings`, and runs the workspace tests with
+  `--test-threads=1` (the harness suites spawn fixture peers and cannot share a two-core
+  runner).
+- `kernel-drift` runs weekly and on demand against the pinned kernel without `--locked`, so a
+  kernel seam change or version bump surfaces as a job to update the pin and the lock in a
+  conscious change instead of a stale-lock failure on an unrelated pull request.
+
+The kernel revision is the repository variable `KIAN_EXT_KERNEL_REF` (Settings -> Secrets and
+variables -> Actions -> Variables), default `main`. While a kernel change is unmerged, set it
+to that branch; the host and the capability crates are developed against the kernel extension
+contract, so the pin is explicit. A private kernel checkout additionally needs the
+`KIAN_EXT_KERNEL_TOKEN` secret; a public one uses the workflow token.
+
 ## Run
 
 ```bash
