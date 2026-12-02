@@ -26,6 +26,9 @@ kian-abi = { path = "../kian/crates/kian-abi" }
 # The out-of-tree host binary is the composition root and may link the assembly
 # crate; capability crates never do (ADR-098).
 kian-cli = { path = "../kian/crates/kian-cli" }
+# The reference super-agent bundle assembly (ADR-112/113): the host links it
+# and delegates ExtensionHost::assemble to it.
+kian-bundle = { path = "../kian/crates/kian-bundle" }
 kian-core = { path = "../kian/crates/kian-core" }
 kian-store = { path = "../kian/crates/kian-store" }
 kian-ext-core = { path = "crates/kian-ext-core" }

@@ -83,6 +83,19 @@ impl ExtensionHost for KianExtHost {
         }
         names
     }
+
+    /// The host-owned bundle assembly (ADR-112/113): a superagent: config served
+    /// through this composition root boots the reference bundle, exactly as the
+    /// in-tree kian binary does.
+    fn assemble<'a>(
+        &'a self,
+        input: kian_cli::bundle::BundleSeamInput<'a>,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<Option<Box<dyn kian_cli::bundle::BundleAssembly>>, kian_cli::server::ServeError>,
+    > {
+        Box::pin(kian_bundle::assembly::assemble(input))
+    }
 }
 
 /// One parsed media: section (ADR-104).

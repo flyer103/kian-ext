@@ -59,8 +59,9 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 | `crates/kian-ext-loop` | An out-of-tree loop driver over the kernel's drain port: the control flow inside a drain as an `ExtensionLoopDriver`, with the engine keeping the claim, the fencing CAS, the single end write and the recovery outcome (moved out per [ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)); it drives one recorded turn over a fake drain in its tests and names only `kian-abi` types. |
 | `crates/kian-ext-host` | The composition-root binary: implements `ExtensionHost`, reads the
   kernel's opaque `extensions:` map, serves the kernel assembly with this workspace's
-  capabilities installed, and exposes the moved channel CLI verbs (`wechat login`,
-  `imessage check`). |
+  capabilities installed, links the kernel repository's `kian-bundle` and delegates
+  `ExtensionHost::assemble` to it (ADR-112/113), and exposes the moved channel CLI verbs
+  (`wechat login`, `imessage check`). |
 | `crates/kian-ext-imessage-bridge` | The macOS-side iMessage bridge: a standalone daemon behind the
   kernel's loopback HTTP ABI (health/updates/attachment/send). Links no kian crate; the ABI
   contract stays in the kernel's
@@ -173,7 +174,8 @@ is read at host assembly, so a stale token pauses that channel exactly as before
 | P1 | Read surface and export (read-model, archive) | planned | the event stream is truth; views and exports are derived, rebuildable, eventually consistent |
 | P1 | Economics and off-peak policies | planned | cost projections and eligibility gates over kernel events, no kernel write |
 | P2 (prerequisite) | Out-of-tree loop driver (drain port) | **landed** ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)) | the engine keeps the claim, the fencing epoch, the `expectedSeq` CAS, the single atomic end write and recovery; a host driver owns only the control flow, and a contribution plus the `superagent:` bundle are refused together |
-| P2 | Multi-agent bundle (Router/Worker, task board, evidence gate) | planned | sessions and turns stay kernel primitives; the bundle composes them |
+| P2 | Reference super-agent bundle assembly | **landed** ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md), [ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md)) | the host links the kernel repository's `kian-bundle` and delegates `ExtensionHost::assemble` to it, so a `superagent:` config served here boots the same Router/Worker bundle; the kernel keeps the drain, claim, fencing, end write, inbox, channels admission and receipts |
+| P2 | Multi-agent bundle policy (task board internals, evidence gate, delivery routing) | planned | sessions and turns stay kernel primitives; the bundle composes them |
 | P3 | Jobs and self-evolution as an external conductor | planned | a run is an ordinary session; the frozen plan, evidence pack and publish ladder live here |
 | P4 | Memory and dreaming (evaluated) | **evaluated** ([ADR-110](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-110-memory-plane-stays-in-the-kernel.md)) | the note kind, its fold, the non-context rule, creation-time injection, the dream admission and idempotency keys, the injection caps and the frozen prompt stay kernel semantics; the only extractable layer is the read-time views, and it is not extracted |
 

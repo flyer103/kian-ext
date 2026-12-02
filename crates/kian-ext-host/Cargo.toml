@@ -13,6 +13,8 @@ rust-version.workspace = true
 # crates stay on `kian-abi` only.
 [dependencies]
 kian-cli.workspace = true
+kian-bundle.workspace = true
+futures.workspace = true
 kian-ext-web.workspace = true
 kian-ext-lark.workspace = true
 kian-ext-wechat.workspace = true
