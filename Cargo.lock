@@ -990,43 +990,23 @@ dependencies = [
 name = "kian-bundle"
 version = "0.5.0"
 dependencies = [
- "axum",
  "chrono",
  "futures",
- "kian-claude",
  "kian-cli",
- "kian-codex",
  "kian-core",
  "kian-cron",
- "kian-dsh",
- "kian-harness",
  "kian-llm",
  "kian-loop",
  "kian-orchestrator",
  "kian-plugin",
  "kian-store",
  "kian-superagent",
- "reqwest",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "kian-claude"
-version = "0.5.0"
-dependencies = [
- "futures",
- "kian-core",
- "kian-harness",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1064,20 +1044,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kian-codex"
-version = "0.5.0"
-dependencies = [
- "futures",
- "kian-core",
- "kian-harness",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "kian-core"
 version = "0.5.0"
 dependencies = [
@@ -1096,19 +1062,6 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "thiserror",
-]
-
-[[package]]
-name = "kian-dsh"
-version = "0.5.0"
-dependencies = [
- "futures",
- "kian-core",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1343,20 +1296,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kian-harness"
-version = "0.5.0"
-dependencies = [
- "futures",
- "kian-core",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "kian-llm"
 version = "0.5.0"
 dependencies = [
@@ -1466,7 +1405,6 @@ version = "0.5.0"
 dependencies = [
  "futures",
  "kian-core",
- "kian-dsh",
  "kian-loop",
  "kian-orchestrator",
  "kian-plugin",
