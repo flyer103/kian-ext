@@ -39,7 +39,7 @@ axum.workspace = true
 reqwest.workspace = true
 uuid.workspace = true
 
-kiand = { path = "../../../kian/crates/kiand" }
+kiand = { path = "../../../kian-runtime/crates/kiand" }
 [[bin]]
 name = "kian-ext-host"
 path = "src/main.rs"

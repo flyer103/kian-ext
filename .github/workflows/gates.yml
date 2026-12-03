@@ -1,7 +1,7 @@
 # The extension workspace gates: fmt, build, clippy, test.
 #
 # Layout: capability crates reach the kernel through path dependencies
-# (`../kian/crates/...`), so the kernel checkout must sit beside this
+# (`../kian-runtime/crates/...`), so the kernel checkout must sit beside this
 # repository. The workflow checks out this repository at `kian-ext/` and the
 # kernel at `kian/`, then runs cargo from `kian-ext/`.
 #
@@ -106,7 +106,7 @@ jobs:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
           ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
-          path: kian
+          path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -132,7 +132,7 @@ jobs:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
           ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
-          path: kian
+          path: kian-runtime
       # The harness suites link large test binaries; free the preinstalled
       # toolchains this repository never uses before the cache restore.
       - name: Free runner disk space
@@ -176,7 +176,7 @@ jobs:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
           ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
-          path: kian
+          path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -207,7 +207,7 @@ jobs:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
           ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
-          path: kian
+          path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -239,7 +239,7 @@ jobs:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
           ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
-          path: kian
+          path: kian-runtime
       - name: Free runner disk space
         run: |
           df -h /

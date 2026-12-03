@@ -105,7 +105,7 @@ cargo test --workspace
 ```
 
 The `kian-abi` and `kian-cli` path dependencies point at a sibling clone of `kian-runtime`
-(`../kian/crates/kian-abi`, `../kian/crates/kian-cli`); `kian-store` is a path dependency of the
+(`../kian-runtime/crates/kian-abi`, `../kian-runtime/crates/kian-cli`); `kian-store` is a path dependency of the
 host (the media provider receives its `ArtifactStore`), and `kian-core` is used by its integration
 tests. That is the development-time shape; a published release replaces it once the facade's
 version policy is settled.
@@ -117,7 +117,7 @@ LaunchAgent on a Mac that has no kernel checkout.
 ## Continuous integration
 
 The gates above run in `.github/workflows/gates.yml` on every push to `main` and every pull
-request. Because crates reach the kernel through `../kian/crates/...`, the workflow checks this
+request. Because crates reach the kernel through `../kian-runtime/crates/...`, the workflow checks this
 repository out at `kian-ext/` and the kernel at `kian/`, then runs cargo from `kian-ext/`.
 
 - `fmt` checks formatting on every change. It is cheap and unconditional.

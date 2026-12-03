@@ -28,25 +28,25 @@ rust-version = "1.87"
 
 [workspace.dependencies]
 # The one kian edge a capability crate may have: the facade crate (ADR-097/098).
-kian-abi = { path = "../kian/crates/kian-abi" }
+kian-abi = { path = "../kian-runtime/crates/kian-abi" }
 # The out-of-tree host binary is the composition root and may link the assembly
 # crate; capability crates never do (ADR-098).
-kian-cli = { path = "../kian/crates/kian-cli" }
+kian-cli = { path = "../kian-runtime/crates/kian-cli" }
 # The reference super-agent bundle assembly (ADR-112/113): the host links it
 # and delegates ExtensionHost::assemble to it.
 kian-bundle = { path = "crates/kian-bundle" }
-kian-core = { path = "../kian/crates/kian-core" }
-kian-cron = { path = "../kian/crates/kian-cron" }
-kian-exec = { path = "../kian/crates/kian-exec" }
-kian-memory = { path = "../kian/crates/kian-memory" }
+kian-core = { path = "../kian-runtime/crates/kian-core" }
+kian-cron = { path = "../kian-runtime/crates/kian-cron" }
+kian-exec = { path = "../kian-runtime/crates/kian-exec" }
+kian-memory = { path = "../kian-runtime/crates/kian-memory" }
 hmac = "0.12"
-kian-sdk = { path = "../kian/crates/kian-sdk" }
+kian-sdk = { path = "../kian-runtime/crates/kian-sdk" }
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "postgres"] }
-kian-llm = { path = "../kian/crates/kian-llm" }
-kian-loop = { path = "../kian/crates/kian-loop" }
-kian-orchestrator = { path = "../kian/crates/kian-orchestrator" }
-kian-superagent = { path = "../kian/crates/kian-superagent" }
-kian-store = { path = "../kian/crates/kian-store" }
+kian-llm = { path = "../kian-runtime/crates/kian-llm" }
+kian-loop = { path = "../kian-runtime/crates/kian-loop" }
+kian-orchestrator = { path = "../kian-runtime/crates/kian-orchestrator" }
+kian-superagent = { path = "../kian-runtime/crates/kian-superagent" }
+kian-store = { path = "../kian-runtime/crates/kian-store" }
 kian-ext-core = { path = "crates/kian-ext-core" }
 kian-ext-web = { path = "crates/kian-ext-web" }
 kian-ext-lark = { path = "crates/kian-ext-lark" }
@@ -56,7 +56,7 @@ kian-ext-media = { path = "crates/kian-ext-media" }
 kian-ext-loop = { path = "crates/kian-ext-loop" }
 # The kernel's plugin hook contract facade: the out-of-tree harness port builds its
 # tool/pre view from the process hook bus (ADR-045/122).
-kian-plugin = { path = "../kian/crates/kian-plugin" }
+kian-plugin = { path = "../kian-runtime/crates/kian-plugin" }
 kian-ext-harness = { path = "crates/kian-ext-harness" }
 kian-ext-claude = { path = "crates/kian-ext-claude" }
 kian-ext-codex = { path = "crates/kian-ext-codex" }
