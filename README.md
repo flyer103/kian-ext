@@ -58,42 +58,6 @@ is settled. `kian-ext-imessage-bridge` has no path dependency at all and builds 
 (`cargo build -p kian-ext-imessage-bridge --release`), which lets it run as a LaunchAgent on a
 Mac with no kernel checkout.
 
-## Continuous integration
-
-`.github/workflows/gates.yml` runs on every push to `main` and every pull request. Because
-crates reach the kernel through `../kian-runtime/crates/...`, the workflow checks this
-repository out at `kian-ext/` and the kernel at `kian/`.
-
-- `fmt` is unconditional; `scope` classifies the diff, and only a crate change runs the full
-  sweep (an unclassifiable diff falls back to it).
-- `build` compiles and runs clippy with `-D warnings`; `tests-fast` covers every crate except
-  the host; `tests-host` boots the full composition root in its own job with a 120-minute
-  budget.
-- Every suite runs with `--test-threads=1`: fixture peers pace themselves with short waits, and
-  concurrent tests starve them on a two-core runner.
-- `kernel-drift` runs weekly against the pinned kernel without `--locked`, so a seam change
-  surfaces as a deliberate pin update rather than a stale-lock failure on an unrelated PR.
-
-The kernel pin is the `KIAN_EXT_KERNEL_REF` repository variable (default `main`);
-`workflow_dispatch` also accepts `kian_ref` for a one-off probe. A private kernel checkout needs
-the `KIAN_EXT_KERNEL_TOKEN` secret; `KIAN_EXT_KERNEL_REPOSITORY` overrides the coordinate.
-
-`crates/kian-ext-host/tests/serve_l3.rs` boots kernel plus host against a mock provider and a
-local search endpoint, submits a turn whose tool call only the host-contributed `web_search` can
-serve, and asserts `tool/call` → `tool/result` → `assistant/message` → `session/ended` on the
-real SSE stream. The harness live suites skip unless their `KIAN_*_BIN` is set.
-
-## Live verification
-
-External-binary suites are opt-in by environment variable so the default sweep stays hermetic,
-and a run that cannot complete is a failure, not a skip. Last live run (2026-12-02):
-
-| Harness | Command | Outcome |
-|---|---|---|
-| Codex | `KIAN_CODEX_BIN=$(command -v codex) cargo test -p kian-ext-codex --test live` | **positive** — `input/admitted` → `turn/start` → `assistant/message` (`text: "pong"`) → `turn/end` (`final_answer`) |
-| Claude | `KIAN_CLAUDE_BIN=$(command -v claude) cargo test -p kian-ext-claude --test live` | **honest failure** — the CLI was blocked on login, so the run ended at `turn/end` with `outcome: error` and no assistant message |
-| dsh | `KIAN_DSH_PEER="node $(pwd)/contrib/dsh-v0-peer/dsh-v0-peer.mjs" cargo test -p kian-ext-dsh --test live` | **peer positive, model step error** — the peer completed the handshake and forwarded frames; the model error is accepted only as the honest `turn/end` branch |
-
 ## Run
 
 ```bash
@@ -178,34 +142,6 @@ superagent:
 
 The capture listener is host-owned: adapters point their provider base URL at it, the body is
 recorded before it is forwarded, and an unrecordable request is refused rather than sent.
-
-## Capabilities and their phase
-
-| Phase | Capability | Status | Where the kernel keeps its own semantics |
-|---|---|---|---|
-| P1 | Web tools (`web_search` / `web_fetch`) | **landed** | tool calls, results, spill and replay stay kernel semantics; the provider and its config live here |
-| P1 | Media tools (`image_ocr` / `audio_transcribe` / `speech_synthesize`) | **landed** ([ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)) | tool calls, results, spill, replay, the artifact store and the media/voice edges stay in the kernel |
-| P1 | iMessage bridge (macOS daemon) | **landed** ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md)) | the bridge owns the macOS side behind an unchanged HTTP ABI; the kernel keeps admission, dedupe and receipts |
-| P1 | iMessage channel transport + preflight | **landed** ([ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)) | the seam, admission, dedupe, `channel/delivered`, the outbox and the untrusted policy stay in the kernel |
-| P1 | Lark channel transport | **landed** ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)) | the seam, admission, dedupe, `channel/delivered`, the outbox and routing stay in the kernel |
-| P1 | WeChat iLink channel transport + QR login | **landed** ([ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)) | the seam, admission, dedupe, `channel/delivered`, the outbox and routing stay in the kernel |
-| P1 | GitHub webhook channel | planned | admission, dedupe and the inbox stay in the kernel; the channel maps platform events onto one idempotent submit |
-| P1 | Declarative scheduling (cron) | **landed** ([ADR-115](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-115-cron-policy-in-the-bundle.md)) | a firing is an ordinary session input; the cursor, DST/misfire policy and claim-first tables stay in the kernel, and this host serves cron by linking `kian-bundle` (no separate scheduler, CRON-MODEL §7.3) |
-| P1 | Read surface and export (read-model, archive) | **kernel semantics** ([ADR-118](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-118-read-model-cost-and-off-peak-stay-in-the-kernel.md)) | versions, delta reads, verified snapshots, views and export-only archive are the serving form the kernel guarantees |
-| P1 | Economics and off-peak policies | **kernel semantics** ([ADR-118](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-118-read-model-cost-and-off-peak-stay-in-the-kernel.md)) | the cost projection renders the frozen job-status/metrics read plane; off-peak is an inbox eligibility decision that commits with the admitted row |
-| P2 (prerequisite) | Out-of-tree loop driver (drain port) | **landed** ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)) | the engine keeps the claim, the fencing epoch, the `expectedSeq` CAS, the single end write and recovery |
-| P2 | Harness bridges (Claude Code / Codex / dsh) + request capture | **landed** ([ADR-119](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-119-harness-contribution-seam.md), [ADR-120](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-120-bundle-owned-capture-and-tool-pre-port.md), [ADR-121](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-121-adapter-neutral-harness-launch-plans.md), [ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)) | the kernel keeps the `superagent.harness.*` grammar, validation, selection, `session/created.bridge` marker bytes and the honest end; the adapters, skeleton and capture listener live here |
-| P2 | Reference super-agent bundle assembly | **landed** ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md), [ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md), [ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md)) | the host delegates `ExtensionHost::assemble` to `kian-bundle`; the kernel keeps drain, claim, fencing, end write, inbox, channel admission and receipts |
-| P2 | Multi-agent bundle policy (task board, evidence gate, delivery routing) | planned | sessions and turns stay kernel primitives; the bundle composes them |
-| P3 | Jobs and self-evolution as an external conductor | **landed** ([ADR-117](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-117-job-policy-in-the-bundle.md)) | the kernel exposes a `JobBundlePolicy` seam and names no job/selfdev type; the conductor, its stores and the publish tool are bundle policy |
-| P4 | Memory and dreaming (evaluated) | **evaluated** ([ADR-110](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-110-memory-plane-stays-in-the-kernel.md)) | the note kind, its fold, the non-context rule, creation-time injection and the dream admission stay kernel semantics; views are not extracted |
-
-## Constraints
-
-- No new event kind: an extension can only use the kernel's event vocabulary and wire API.
-- Out-of-process extensions cannot append arbitrary events; their authority is what the kernel
-  API expresses.
-- Additive changes only on the wire; a breaking `kian-abi` change is a major version.
 
 ## License
 
