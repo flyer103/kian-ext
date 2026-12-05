@@ -1,0 +1,16 @@
+{
+  "protocol": 1,
+  "generation": "3b6f0f2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b",
+  "messages": [
+    {
+      "seq": 120,
+      "event_id": "7d8e9f00-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+      "conversation": "main",
+      "text": "hello from DSH",
+      "created_at_ms": 1735689600000
+    }
+  ],
+  "next_seq": 120,
+  "has_more": false,
+  "gap": false
+}

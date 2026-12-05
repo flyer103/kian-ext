@@ -1,0 +1,7 @@
+{
+  "protocol": 1,
+  "ok": false,
+  "kind": "bad_request",
+  "detail": "text must not be empty",
+  "retry_safe": true
+}

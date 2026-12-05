@@ -1,0 +1,8 @@
+{
+  "protocol": 1,
+  "ok": true,
+  "message_id": "dsh/client-1",
+  "seq": 121,
+  "created_at_ms": 1735689601000,
+  "deduplicated": false
+}
