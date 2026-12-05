@@ -14,6 +14,8 @@ members = [
     "crates/kian-ext-claude",
     "crates/kian-ext-codex",
     "crates/kian-ext-dsh",
+    "crates/kian-ext-dsh-channel",
+    "crates/kian-ext-dsh-bridge",
     "crates/kian-bundle",
     "crates/kian-testkit",
 ]
@@ -62,6 +64,8 @@ kian-ext-harness = { path = "crates/kian-ext-harness" }
 kian-ext-claude = { path = "crates/kian-ext-claude" }
 kian-ext-codex = { path = "crates/kian-ext-codex" }
 kian-ext-dsh = { path = "crates/kian-ext-dsh" }
+kian-ext-dsh-channel = { path = "crates/kian-ext-dsh-channel" }
+kian-ext-dsh-bridge = { path = "crates/kian-ext-dsh-bridge" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

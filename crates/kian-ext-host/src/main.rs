@@ -41,7 +41,7 @@
 //! mutating commands talk to a running `serve` via `POST /ops/rpc`.
 //! `--json` switches every command to its documented JSON schema.
 
-use kian_ext_host::{ImessageCheckArgs, WechatLoginArgs};
+use kian_ext_host::{DshCheckArgs, ImessageCheckArgs, WechatLoginArgs};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
@@ -130,6 +130,10 @@ const USAGE: &str = "usage:
                                          (prints account/user ids, never the token)
                                          iMessage bridge preflight (read-only): protocol, imsg
                                          rpc, Full Disk Access, automation, allowlist diff
+  kian-ext-host dsh check [--config <path>] [--channel <name>] [--json]
+                                         DSH channel preflight (read-only): protocol, bridge
+                                         version, spool database, conversations, queue depth,
+                                         retention, allowlist diff
   kian mock-channel-send <channel> [--text <text> | --payload <json>] [--topic <topic>]
                                   [--url <base>] [--config <path>] [--json]
                                          demo channel injection via ops
@@ -180,6 +184,7 @@ fn main() -> ExitCode {
         Some("serve") => serve(&args[2..]),
         Some("wechat") => wechat(&args[2..]),
         Some("imessage") => imessage(&args[2..]),
+        Some("dsh") => dsh(&args[2..]),
         Some("cache-stats") => cache_stats(&args[2..]),
         Some("usage-stats") => usage_stats(&args[2..]),
         Some("cost") => cost(&args[2..]),
@@ -2418,6 +2423,74 @@ fn imessage(args: &[String]) -> ExitCode {
         }
     };
     match runtime.block_on(kian_ext_host::imessage_check::run_check(&check_args)) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(report) => {
+            // Text mode already rendered a human report; JSON mode renders
+            // the machine-readable object (never the token).
+            if check_args.json {
+                println!("{report}");
+            } else {
+                eprint!("{report}");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `kian-ext-host dsh check [--config <path>] [--channel <name>] [--json]`
+/// — the read-only DSH bridge preflight (CHANNEL-DSH §7.4): it resolves the
+/// channel, proves the env-only bridge token, calls the bridge health, and
+/// reports the protocol, spool database, queue depth and the bridge
+/// conversations ↔ channel topics diff. It never sends a message and never
+/// prints the token; any failed gate exits non-zero.
+fn dsh(args: &[String]) -> ExitCode {
+    let Some(sub) = args.first().map(String::as_str) else {
+        eprintln!("kian-ext-host: `dsh` requires a subcommand (check)\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if sub != "check" {
+        eprintln!("kian-ext-host: unknown dsh subcommand `{sub}`\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let mut check_args = DshCheckArgs::default();
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--config" => match iter.next() {
+                Some(p) => check_args.config = p.into(),
+                None => {
+                    eprintln!("kian-ext-host: --config requires a path\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--channel" => match iter.next() {
+                Some(c) => check_args.channel = Some(c.clone()),
+                None => {
+                    eprintln!("kian-ext-host: --channel requires a channel name\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--json" => check_args.json = true,
+            other => {
+                eprintln!("kian-ext-host: unknown dsh check option `{other}`\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("kian-ext-host: cannot start async runtime: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match runtime.block_on(kian_ext_host::dsh_check::run_check(&check_args)) {
         Ok(report) => {
             print!("{report}");
             ExitCode::SUCCESS

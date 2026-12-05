@@ -24,6 +24,7 @@ kian-ext-harness.workspace = true
 kian-ext-claude.workspace = true
 kian-ext-codex.workspace = true
 kian-ext-dsh.workspace = true
+kian-ext-dsh-channel.workspace = true
 # The harness tool/pre port projects the process hook bus into the bridge skeleton.
 kian-plugin.workspace = true
 tracing.workspace = true

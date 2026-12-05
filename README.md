@@ -32,16 +32,18 @@ host binary       -->  kian-cli (the assembly crate)  +  capability crates
 | `crates/kian-ext-lark` | Feishu/Lark channel transport as a `kian-abi`-only `ChannelAdapter`; parses its own `lark:` block, long-polls and sends over the Open APIs, reads `KIAN_LARK_APP_ID` / `KIAN_LARK_APP_SECRET` fail-closed ([ADR-101](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-101-lark-transport-out-of-tree.md)). |
 | `crates/kian-ext-wechat` | WeChat iLink transport plus the QR login flow; owns the `0600` credential file and the reply-token state file ([ADR-102](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-102-wechat-transport-out-of-tree.md)). |
 | `crates/kian-ext-imessage` | iMessage channel transport over the macOS bridge HTTP ABI; carries attachment rows onto the media edge and reads `KIAN_IMESSAGE_BRIDGE_TOKEN` fail-closed ([ADR-103](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-103-imessage-transport-out-of-tree.md)). |
+| `crates/kian-ext-dsh-channel` | DSH channel transport as a `kian-abi`-only `ChannelAdapter`: long-polls the Mac bridge, spools outbound deliveries store-and-forward so a closed DSH panel never parks a reply, reads `KIAN_DSH_BRIDGE_TOKEN` fail-closed ([ADR-133](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-133-dsh-transport-out-of-tree.md), [CHANNEL-DSH](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md)). |
 | `crates/kian-ext-media` | `image_ocr` / `audio_transcribe` / `speech_synthesize` through `ExtensionHost::media`, writing synthesized audio through the kernel artifact store ([ADR-104](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-104-media-tools-out-of-tree.md)). |
 | `crates/kian-ext-harness` | Protocol-neutral bridge skeleton: `HarnessSession`, capabilities, approvals, the `BridgeDriver` state machine and the erased `ExtensionLoopDriver` ([ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
 | `crates/kian-ext-claude` | Claude Code bridge (projection-only) over the skeleton, with a scripted fixture peer ([ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
 | `crates/kian-ext-codex` | Codex app-server bridge (JSON-RPC over stdio, projection-only), with a scripted fixture peer ([ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
 | `crates/kian-ext-dsh` | dsh v0 bridge: its own loop driver, event mapping and tool/post port ([ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)). |
 | `crates/kian-ext-loop` | Out-of-tree loop driver over the drain port; the engine keeps the claim, the fencing CAS, the single end write and recovery ([ADR-105](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-105-out-of-tree-loop-drivers.md)). |
-| `crates/kian-ext-host` | Composition-root binary: implements `ExtensionHost`, reads `extensions:`, serves the assembly with these capabilities, contributes harnesses and the capture proxy ([ADR-119](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-119-harness-contribution-seam.md)/[ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)), links `kian-bundle` ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md)/[ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md)/[ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md)), and exposes the moved verbs (`wechat login`, `imessage check`, `job`, `cron`, `self evidence`, `self verify`). |
+| `crates/kian-ext-host` | Composition-root binary: implements `ExtensionHost`, reads `extensions:`, serves the assembly with these capabilities, contributes harnesses and the capture proxy ([ADR-119](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-119-harness-contribution-seam.md)/[ADR-122](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-122-harness-bridges-out-of-tree.md)), links `kian-bundle` ([ADR-112](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-112-host-owned-bundle-assembly.md)/[ADR-113](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-113-bundle-assembly-crate.md)/[ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md)), and exposes the moved verbs (`wechat login`, `imessage check`, `dsh check`, `job`, `cron`, `self evidence`, `self verify`). |
 | `crates/kian-bundle` | Reference super-agent assembly: plugin registration, loop construction, cron policy and worktree executor, job policy, trigger coordinator, job/self verbs, conductor store and publish tool; the kernel keeps every durable semantic ([ADR-123](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-123-reference-bundle-leaves-the-kernel-repo.md)). |
 | `crates/kian-testkit` | Test-only e2e fixtures (`publish = false`): mock openai-compat provider, the `kian.yaml` writer, `NO_PROXY`/key bootstrap and boot helpers. |
 | `crates/kian-ext-imessage-bridge` | macOS iMessage bridge daemon behind the loopback HTTP ABI (health/updates/attachment/send); links no kernel crate ([ADR-099](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-099-imessage-bridge-out-of-tree.md), [CHANNEL-IMESSAGE §3](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-IMESSAGE.md#3-the-bridge)). |
+| `crates/kian-ext-dsh-bridge` | macOS DSH bridge daemon behind the loopback HTTP ABI (health/updates/panel updates/send): the durable panel-to-kernel queue and the send target of the `type: dsh` channel; links no kernel crate ([ADR-133](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-133-dsh-transport-out-of-tree.md), [CHANNEL-DSH §3](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md#3-the-bridge)). |
 
 ## Build
 
@@ -120,8 +122,27 @@ superagent:
 cargo run --release -p kian-ext-host -- wechat login --config /path/to/kian.yaml
 ```
 
+The DSH transport is a `type: dsh` channel over the Mac-local DSH bridge; the DSH GUI is one
+client of that bridge, but the bridge owns the queue, so a reply handed to a closed panel is
+delivered when it reopens instead of parking in the kernel outbox:
+
+```yaml
+superagent:
+  channels:
+    dsh:
+      type: dsh
+      dsh:                        # parsed by the host, not the kernel (ADR-133)
+        bridge_url: "http://127.0.0.1:7421"
+        topics: { "main": "dsh" }
+        state_dir: /srv/kian/.state/dsh
+```
+
+```bash
+KIAN_DSH_BRIDGE_TOKEN=... cargo run --release -p kian-ext-host -- dsh check --config /path/to/kian.yaml
+```
+
 Credentials are env-only and fail closed at host assembly; with the kernel binary alone a
-`type: lark` or `type: wechat` entry is refused, because no host claims it.
+`type: lark`, `type: wechat` or `type: dsh` entry is refused, because no host claims it.
 
 Harness bridges follow the same pattern: the kernel parses `superagent.harness.*` into an
 adapter-neutral launch plan ([ADR-121](https://github.com/flyer103/kian-runtime/blob/main/design/decisions/ADR-121-adapter-neutral-harness-launch-plans.md)), and this host turns it into a driver

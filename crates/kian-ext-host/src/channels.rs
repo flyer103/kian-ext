@@ -19,6 +19,8 @@ pub const LARK_APP_ID_ENV: &str = "KIAN_LARK_APP_ID";
 pub const LARK_APP_SECRET_ENV: &str = "KIAN_LARK_APP_SECRET";
 /// The iMessage bridge token, read from the environment (never kian.yaml).
 pub const IMESSAGE_TOKEN_ENV: &str = "KIAN_IMESSAGE_BRIDGE_TOKEN";
+/// The DSH bridge token, read from the environment (never kian.yaml).
+pub const DSH_TOKEN_ENV: &str = "KIAN_DSH_BRIDGE_TOKEN";
 
 /// Build every contributed channel adapter from the config.
 ///
@@ -31,6 +33,7 @@ pub fn contribution(
 ) -> Result<ChannelContribution, ServeError> {
     let mut adapters: BTreeMap<String, Arc<dyn ChannelAdapter>> = BTreeMap::new();
     let mut voice: BTreeSet<String> = BTreeSet::new();
+    let mut trusted: BTreeSet<String> = BTreeSet::new();
     let mut answer_types: BTreeSet<String> = BTreeSet::new();
     let Some(superagent) = config.superagent.as_ref() else {
         return Ok(ChannelContribution::default());
@@ -99,11 +102,33 @@ pub fn contribution(
         answer_types.insert(kian_ext_imessage::IMESSAGE_CHANNEL_TYPE.to_string());
         adapters.insert(name.clone(), Arc::new(adapter));
     }
+    for (name, channel) in &superagent.channels {
+        if channel.channel_type != kian_ext_dsh_channel::DSH_CHANNEL_TYPE {
+            continue;
+        }
+        let section = channel.extension.get("dsh").ok_or_else(|| {
+            ServeError::Assembly(format!(
+                "superagent.channels `{name}` (type dsh): the out-of-tree dsh host owns the `dsh:` section, and it is missing"
+            ))
+        })?;
+        let section: kian_ext_dsh_channel::DshSection = serde_yaml::from_value(section.clone())
+            .map_err(|e| {
+                ServeError::Assembly(format!("superagent.channels `{name}` (type dsh): {e}"))
+            })?;
+        let runtime = section
+            .to_runtime(name, env(DSH_TOKEN_ENV))
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        let adapter = kian_ext_dsh_channel::DshChannel::new(name.clone(), runtime)
+            .map_err(|e| ServeError::Assembly(e.to_string()))?;
+        trusted.insert(name.clone());
+        answer_types.insert(kian_ext_dsh_channel::DSH_CHANNEL_TYPE.to_string());
+        adapters.insert(name.clone(), Arc::new(adapter));
+    }
     Ok(ChannelContribution {
         adapters,
+        trusted,
         voice,
         answer_types,
-        ..ChannelContribution::default()
     })
 }
 
@@ -346,5 +371,57 @@ superagent:
         };
         let err = err.to_string();
         assert!(err.contains("kian-ext-host wechat login"), "{err}");
+    }
+
+    fn dsh_channel_yaml() -> String {
+        let state_dir =
+            std::env::temp_dir().join(format!("kian-ext-dsh-channels-{}", uuid::Uuid::new_v4()));
+        let state_dir = state_dir.display();
+        format!(
+            r#"    dsh:
+      type: dsh
+      dsh:
+        bridge_url: "http://127.0.0.1:9"
+        topics:
+          main: dsh
+        state_dir: "{state_dir}"
+"#
+        )
+    }
+
+    fn dsh_env(name: &str) -> Option<String> {
+        (name == DSH_TOKEN_ENV).then(|| "fake-dsh-token".to_string())
+    }
+
+    #[test]
+    fn one_dsh_channel_becomes_one_trusted_adapter() {
+        let config = with_named_channel("dsh", &dsh_channel_yaml());
+        let contribution = contribution(&config, dsh_env).expect("a complete dsh section builds");
+        assert_eq!(contribution.adapters.len(), 1);
+        assert!(contribution.adapters["dsh"].supports_delivery_idempotency());
+        assert!(!contribution.adapters["dsh"].supports_media("text/plain"));
+        assert!(contribution.voice.is_empty());
+        assert!(contribution.trusted.contains("dsh"));
+        assert!(contribution.answer_types.contains("dsh"));
+    }
+
+    #[test]
+    fn a_missing_dsh_section_refuses_boot() {
+        let config = with_named_channel("dsh", "    dsh:\n      type: dsh\n");
+        let Err(err) = adapters(&config, dsh_env) else {
+            panic!("a dsh channel without its section must refuse boot");
+        };
+        let err = err.to_string();
+        assert!(err.contains("owns the `dsh:` section"), "{err}");
+    }
+
+    #[test]
+    fn a_missing_dsh_token_refuses_boot() {
+        let config = with_named_channel("dsh", &dsh_channel_yaml());
+        let Err(err) = adapters(&config, |_| None) else {
+            panic!("the dsh bridge token is env-only and must fail closed");
+        };
+        let err = err.to_string();
+        assert!(err.contains(DSH_TOKEN_ENV), "{err}");
     }
 }

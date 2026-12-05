@@ -1148,6 +1148,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "kian-ext-dsh-bridge"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "kian-ext-dsh-channel"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "kian-abi",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "kian-ext-harness"
 version = "0.1.0"
 dependencies = [
@@ -1177,6 +1212,7 @@ dependencies = [
  "kian-ext-claude",
  "kian-ext-codex",
  "kian-ext-dsh",
+ "kian-ext-dsh-channel",
  "kian-ext-harness",
  "kian-ext-imessage",
  "kian-ext-lark",

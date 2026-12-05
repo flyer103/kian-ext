@@ -13,6 +13,7 @@
 
 pub mod capture;
 pub mod channels;
+pub mod dsh_check;
 pub mod harnesses;
 pub mod imessage_check;
 pub mod wechat_login;
@@ -24,6 +25,7 @@ use kian_cli::config::ServeConfig;
 use kian_cli::host::{ChannelContribution, ExtensionHost};
 use kian_cli::server::ServeError;
 
+pub use dsh_check::DshCheckArgs;
 pub use imessage_check::ImessageCheckArgs;
 pub use wechat_login::WechatLoginArgs;
 
@@ -88,6 +90,7 @@ impl ExtensionHost for KianExtHost {
             channels::LARK_APP_ID_ENV.to_string(),
             channels::LARK_APP_SECRET_ENV.to_string(),
             channels::IMESSAGE_TOKEN_ENV.to_string(),
+            channels::DSH_TOKEN_ENV.to_string(),
         ];
         if let Some(value) = config.media.as_ref() {
             if let Ok(section) = media_section(value) {
