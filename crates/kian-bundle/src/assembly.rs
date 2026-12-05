@@ -297,6 +297,10 @@ pub async fn assemble(
             .selfdev
             .as_ref()
             .and_then(|selfdev| selfdev.publish.clone()),
+        config
+            .code
+            .as_ref()
+            .map(crate::code::CodeConfig::from_section),
         artifact_store.clone(),
     ));
     // (ADR-049) the class marker is per spawn: the default worker template's harness plus

@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::code::CodeConfig;
 use crate::job_runtime::{
     JobAlertPort, JobChildCancelPort, JobClock, JobTriggerAssembly, StoreRunLookupPort,
     deliver_port, run_port_for_ctx,
@@ -37,6 +38,7 @@ pub struct BundleJobPolicy {
     alerts: Arc<JobAlertPort>,
     triggers: Arc<JobTriggerAssembly>,
     selfdev: Option<SelfdevPublishSection>,
+    code: Option<CodeConfig>,
 }
 
 impl BundleJobPolicy {
@@ -46,6 +48,7 @@ impl BundleJobPolicy {
         inbox: Arc<EngineInbox>,
         job_channels: BTreeMap<String, ChannelConfig>,
         publish_section: Option<SelfdevPublishSection>,
+        code: Option<CodeConfig>,
         artifact_store: Option<Arc<ArtifactStore>>,
     ) -> Self {
         let wake: Arc<dyn InboxWriter> = Arc::clone(&inbox) as Arc<dyn InboxWriter>;
@@ -63,6 +66,7 @@ impl BundleJobPolicy {
             alerts,
             triggers,
             selfdev: publish_section,
+            code,
         }
     }
 }
@@ -140,11 +144,23 @@ impl JobBundlePolicy for BundleJobPolicy {
         &self,
         worker_provider: Arc<dyn kian_core::seams::ToolProvider>,
     ) -> Option<Arc<dyn kian_loop::react::ToolScope>> {
-        let section = self.selfdev.as_ref()?;
-        Some(Arc::new(crate::selfdev_tool::SelfdevToolScope::new(
-            worker_provider,
-            self.store.clone(),
-            section.clone(),
+        let base: Option<Arc<dyn kian_loop::react::ToolScope>> = match self.selfdev.as_ref() {
+            Some(section) => Some(Arc::new(crate::selfdev_tool::SelfdevToolScope::new(
+                Arc::clone(&worker_provider),
+                self.store.clone(),
+                section.clone(),
+            ))),
+            None => None,
+        };
+        let Some(config) = self.code.as_ref() else {
+            return base;
+        };
+        let base = base.unwrap_or_else(|| {
+            Arc::new(crate::code::WorkerToolScope(Arc::clone(&worker_provider)))
+        });
+        Some(Arc::new(crate::code::CodeTaskScope::new(
+            base,
+            Arc::new(config.clone()),
         )))
     }
 }

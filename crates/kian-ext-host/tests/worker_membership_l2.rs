@@ -1110,7 +1110,10 @@ async fn join_without_restart_cli_list_spawn_exec_prefix() {
         "the registered description is model-visible via the tool result: {listed}"
     );
     assert!(
-        listed.contains("\"protocol_version\":3"),
+        listed.contains(&format!(
+            "\"protocol_version\":{}",
+            kian_exec::PROTOCOL_VERSION
+        )),
         "the registered protocol version is model-visible via the tool result: {listed}"
     );
 
