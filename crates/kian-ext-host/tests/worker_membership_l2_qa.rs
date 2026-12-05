@@ -292,6 +292,7 @@ impl QaRawWorker {
             version,
             max_concurrent: 2,
             capabilities: Vec::new(),
+            agents: Vec::new(),
         };
         let mut line = encode_endpoint_frame(&register);
         line.push('\n');

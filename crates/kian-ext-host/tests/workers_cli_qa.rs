@@ -126,6 +126,7 @@ async fn seeded(dir: &std::path::Path) -> PathBuf {
             None,
             3,
             &["exec".to_string()],
+            &[],
         )
         .await
         .unwrap();
@@ -138,6 +139,7 @@ async fn seeded(dir: &std::path::Path) -> PathBuf {
             None,
             3,
             &["apple-calendar".to_string(), "apple-health".to_string()],
+            &[],
         )
         .await
         .unwrap();
