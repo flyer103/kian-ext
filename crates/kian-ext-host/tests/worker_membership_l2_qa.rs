@@ -298,7 +298,7 @@ impl QaRawWorker {
         line.push('\n');
         this.writer.write_all(line.as_bytes()).await.unwrap();
         match this.recv().await {
-            Some(ServerFrame::Welcome { v: 3, .. }) => Some(this),
+            Some(ServerFrame::Welcome { v, .. }) if v == kian_exec::PROTOCOL_VERSION => Some(this),
             other => {
                 // Surface the refusal frame through `last_refusal`.
                 if let Some(ServerFrame::Rejected { reason, .. }) = other {
