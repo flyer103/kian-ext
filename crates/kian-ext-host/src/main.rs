@@ -97,6 +97,9 @@ const USAGE: &str = "usage:
   kian self verify <run> [--merged] [--base <branch>] [--config <path>] [--json]
                                          recompute one self-dev run's audit chain
                                          (read-only; exit 2 names the broken link)
+  kian code reconcile [--config <path>] [--once] [--json]
+                                         settle code task receipts: worktree, branch,
+                                         pull request (read-only; exit 2 names each blocker)
   kian tickets [--db <sqlite>] [--config <path>] [--json]
                                          Ticket stage board: every worker session's
                                          'what is it waiting for' stage
@@ -191,6 +194,7 @@ fn main() -> ExitCode {
         Some("artifacts") => artifacts(&args[2..]),
         Some("lease") => lease(&args[2..]),
         Some("self") => self_cmd(&args[2..]),
+        Some("code") => code_cmd(&args[2..]),
         Some("tickets") => tickets(&args[2..]),
         Some("cron") => cron(&args[2..]),
         Some("job") => job(&args[2..]),
@@ -1949,6 +1953,64 @@ fn self_verify_cmd(args: &[String]) -> ExitCode {
         merged,
     };
     match runtime.block_on(kian_bundle::self_verify::run(options, json)) {
+        Ok(report) => {
+            print!("{}", report.stdout);
+            eprint!("{}", report.stderr);
+            if report.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            }
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Code task reconcile: settle every code task receipt: remove finished
+/// worktrees and branches, follow pull requests, report blockers (ADR-129 D5).
+/// Read-only except for the cleanup a settled receipt allows; exit 2 names
+/// each blocker.
+fn code_cmd(args: &[String]) -> ExitCode {
+    let mut config = std::path::PathBuf::from("kian.yaml");
+    let mut json = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "reconcile" => {}
+            "--config" => match iter.next() {
+                Some(p) => config = p.into(),
+                None => {
+                    eprintln!("kian: --config requires a path\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--once" => {}
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                eprintln!("kian: unknown code reconcile option {other}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => {
+                eprintln!("kian: code reconcile takes no argument, not {other}\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("kian: cannot start async runtime: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let options = kian_bundle::code::Options { config, json };
+    match runtime.block_on(kian_bundle::code::reconcile(options)) {
         Ok(report) => {
             print!("{}", report.stdout);
             eprint!("{}", report.stderr);

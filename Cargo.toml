@@ -36,6 +36,7 @@ kian-cli = { path = "../kian-runtime/crates/kian-cli" }
 # and delegates ExtensionHost::assemble to it.
 kian-bundle = { path = "crates/kian-bundle" }
 kian-core = { path = "../kian-runtime/crates/kian-core" }
+kian-endpoint = { path = "../kian-runtime/crates/kian-endpoint" }
 kian-cron = { path = "../kian-runtime/crates/kian-cron" }
 kian-exec = { path = "../kian-runtime/crates/kian-exec" }
 kian-memory = { path = "../kian-runtime/crates/kian-memory" }

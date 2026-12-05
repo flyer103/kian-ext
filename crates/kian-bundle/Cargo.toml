@@ -10,6 +10,7 @@ repository.workspace = true
 kian-cli.workspace = true
 kian-cron.workspace = true
 kian-core.workspace = true
+kian-endpoint.workspace = true
 kian-store.workspace = true
 kian-orchestrator.workspace = true
 kian-plugin.workspace = true
