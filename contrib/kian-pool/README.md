@@ -83,6 +83,11 @@ while the pool scales from zero. On a fresh deployment run `--warmup` once.
   only after `idle_grace_ms`. A worker with a live job attempt or a CLI-reported
   `bound_session` is never removed. If the worker board, job status or binding
   read fails, the cycle makes no scaling decision.
+- Every container worker declares the `pool.ephemeral` capability (the controller
+  always appends it). Kian keeps the worker id in its durable registry so queued
+  placement can wait for a capable worker and the pool can scale it back; clients
+  that understand the capability, such as dsh-kian, hide the id while it is offline
+  so a scaled-to-zero pool does not appear as a row of offline workers.
 - **Unhealthy container**: a running container whose worker has not been online
   for `unhealthy_after_ms` is removed and recreated on the same slot; the
   workspace is kept. A non-running container is removed and its slot is

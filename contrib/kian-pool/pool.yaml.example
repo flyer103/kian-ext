@@ -17,10 +17,13 @@ pool:
   # The step capability that makes a job run demand this pool.
   capability: container
   # What each container worker declares at registration.
+  # `pool.ephemeral` is always appended by the controller: clients hide these
+  # workers from their offline list because the pool scales them to zero.
   capabilities:
     - container
     - repo.kian-runtime
     - repo.kian-ext
+    - pool.ephemeral
   description: "Vultr Docker container worker (cargo/git/node, shared host 2 vCPU)"
   network: host
   register_to: 127.0.0.1:7400

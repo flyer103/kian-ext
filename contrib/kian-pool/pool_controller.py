@@ -66,6 +66,8 @@ class PoolController:
             raise ControllerError("min_workers/max_workers are out of order")
         self.capability = str(self.pool.get("capability", "container"))
         self.capabilities = [str(item) for item in self.pool.get("capabilities", ["container"])]
+        if "pool.ephemeral" not in self.capabilities:
+            self.capabilities.append("pool.ephemeral")
         self.description = str(self.pool.get("description", "Kian container worker"))
         self.network = str(self.pool.get("network", "host"))
         self.mounts = [str(item) for item in self.pool.get("mounts", [])]
