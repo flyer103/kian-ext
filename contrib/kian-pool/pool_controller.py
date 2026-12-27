@@ -465,7 +465,17 @@ class PoolController:
                 status = status_steps.get(plan_step.get("id"))
                 if not status:
                     continue
-                if status.get("state") in ("ready", "dispatched"):
+                state = status.get("state")
+                if state in ("settled", "skipped"):
+                    continue
+                if state == "dispatched":
+                    demand += 1
+                    continue
+                dependencies = plan_step.get("depends_on") or []
+                if isinstance(dependencies, list) and all(
+                    (status_steps.get(dependency) or {}).get("state") == "settled"
+                    for dependency in dependencies
+                ):
                     demand += 1
             for status in job["view"].get("steps") or []:
                 for attempt in status.get("attempts") or []:

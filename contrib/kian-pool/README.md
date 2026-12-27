@@ -75,8 +75,12 @@ while the pool scales from zero. On a fresh deployment run `--warmup` once.
 ## Demand and scaling
 
 - **Demand** is the number of unfinished plan steps whose `requires` contains
-  `capability` and whose status is `ready` or `dispatched`. `pending` steps
-  blocked on dependencies do not add demand.
+  `capability` and whose plan dependencies are settled (or which are already
+  `dispatched`). A step deferred because every capable worker is offline or busy
+  emits no event, so the stream-only status view shows it as `pending`; the
+  controller therefore derives readiness from the plan's `depends_on` plus the
+  status states instead of trusting a `ready` spelling. A step blocked behind an
+  unfinished dependency does not add demand.
 - **Scale up** starts the lowest free slot while running containers are below
   `min(max_workers, max(min_workers, demand))`.
 - **Scale down** removes idle containers above target, highest slot first,
