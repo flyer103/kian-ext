@@ -527,7 +527,16 @@ async fn send_message(inner: &Inner, out: &ChannelDelivery) -> Result<SendReceip
         ));
     }
     refuse_keyed_delivery(&inner.name, out)?;
-    let Some(target) = out.target.as_object() else {
+    // The channel-defined target may arrive as a JSON object or as a
+    // JSON-encoded string (tool-argument dialects differ); parse the
+    // string form before the receive-id checks so a well-formed target
+    // is never rejected over its wire spelling.
+    let parsed_target = match &out.target {
+        Value::String(raw) => serde_json::from_str::<Value>(raw).ok(),
+        _ => None,
+    };
+    let target_value = parsed_target.as_ref().unwrap_or(&out.target);
+    let Some(target) = target_value.as_object() else {
         return Err(ChannelError::DeliveryFailed(format!(
             "lark target must be an object with one receive id, got `{}`",
             out.target

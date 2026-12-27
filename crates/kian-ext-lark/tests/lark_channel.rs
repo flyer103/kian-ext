@@ -521,6 +521,48 @@ async fn send_resolves_only_after_the_api_accepts() {
 }
 
 #[tokio::test]
+async fn a_json_encoded_string_target_is_accepted() {
+    force_no_proxy();
+    let mock = FeishuMock::new();
+    let base = mock.clone().serve().await;
+    let channel = LarkChannel::new("lark", lark_config(&base, &[("oc_chat1", "ci")]))
+        .expect("valid lark config");
+
+    // Tool-argument dialects differ: a JSON-encoded string carrying one
+    // receive id is the same channel-defined target as the object form.
+    let receipt = channel
+        .send(ChannelDelivery {
+            delivery_key: None,
+            attachment: None,
+            channel: "lark".into(),
+            target: json!("{\"chat_id\": \"oc_chat1\"}"),
+            content: json!({"text": "stringified target"}),
+        })
+        .await
+        .expect("a JSON-encoded target object is accepted");
+    assert_eq!(receipt.message_id, "om_sent_1");
+
+    let receipt = channel
+        .send(ChannelDelivery {
+            delivery_key: None,
+            attachment: None,
+            channel: "lark".into(),
+            target: json!("{\"open_id\": \"ou_user\"}"),
+            content: json!({"text": "stringified open id"}),
+        })
+        .await
+        .expect("a JSON-encoded open_id target is accepted");
+    assert_eq!(receipt.message_id, "om_sent_1");
+
+    let sent = mock.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].0, "chat_id");
+    assert_eq!(sent[0].1["receive_id"], "oc_chat1");
+    assert_eq!(sent[1].0, "open_id");
+    assert_eq!(sent[1].1["receive_id"], "ou_user");
+}
+
+#[tokio::test]
 async fn a_keyed_delivery_is_refused_before_any_lark_request() {
     let mock = FeishuMock::new();
     let base = mock.clone().serve().await;
