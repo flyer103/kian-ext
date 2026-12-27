@@ -126,6 +126,50 @@ async fn seed(sqlite: &std::path::Path) -> (SessionId, u64) {
     (session, ts0)
 }
 
+async fn seed_repeated_tool_errors(sqlite: &std::path::Path) -> SessionId {
+    let session = SessionId::new();
+    let store = EventStore::open(sqlite).await.expect("store");
+    let ts0 = now_ms().saturating_sub(60_000);
+    let mut seq = 1;
+    append(
+        &store,
+        session,
+        seq,
+        ts0 + seq,
+        EventKind::SessionCreated,
+        json!({"agent": "e2e-agent"}),
+    )
+    .await;
+    for (index, tool) in ["exec", "exec", "exec", "fs_read", "fs_read", "fs_read"]
+        .into_iter()
+        .enumerate()
+    {
+        let call_id = format!("c{}", index + 1);
+        seq += 1;
+        append(
+            &store,
+            session,
+            seq,
+            ts0 + seq,
+            EventKind::ToolCall,
+            json!({"content": {"id": call_id, "name": tool, "arguments": {}}}),
+        )
+        .await;
+        seq += 1;
+        append(
+            &store,
+            session,
+            seq,
+            ts0 + seq,
+            EventKind::ToolResult,
+            json!({"content": {"call_id": call_id, "is_error": true, "output": "boom"}}),
+        )
+        .await;
+    }
+    store.close().await;
+    session
+}
+
 fn read_json(path: &std::path::Path) -> Value {
     let raw = std::fs::read_to_string(path).expect("read json");
     serde_json::from_str(&raw).expect("parse json")
@@ -363,4 +407,69 @@ async fn self_evidence_refuses_a_context_beyond_the_bound() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(!out.exists());
+}
+
+/// Every finding the aggregate surface reports names a real event, and that
+/// anchor is enough to build and verify an evidence pack.
+#[tokio::test]
+async fn every_self_inspect_finding_anchors_a_real_evidence_pack() {
+    force_no_proxy();
+    let dir = temp_dir("self-evidence-findings");
+    let sqlite = dir.join("findings.db");
+    let config = write_config(&dir, &sqlite, "http://127.0.0.1:1", "127.0.0.1:0");
+    let session = seed_repeated_tool_errors(&sqlite).await;
+    let session_text = session.0.to_string();
+
+    let inspect = run_self(&config, "inspect", &["--window", "1h", "--json"]);
+    assert!(inspect.status.success(), "self inspect failed: {inspect:?}");
+    let report: Value = serde_json::from_slice(&inspect.stdout).expect("inspect json");
+    let findings = report["findings"].as_array().expect("findings array");
+    let tool_errors: Vec<&Value> = findings
+        .iter()
+        .filter(|finding| finding["code"] == "tool_error")
+        .collect();
+    assert_eq!(tool_errors.len(), 2, "{findings:?}");
+    assert_eq!(
+        tool_errors
+            .iter()
+            .map(|finding| finding["seq"].as_u64().expect("tool_error seq"))
+            .collect::<Vec<_>>(),
+        vec![7, 13],
+        "{tool_errors:?}"
+    );
+
+    for (index, finding) in findings.iter().enumerate() {
+        let anchor_session = finding["session"].as_str().expect("finding session");
+        assert!(!anchor_session.is_empty(), "{finding}");
+        let anchor_seq = finding["seq"].as_u64().expect("finding seq");
+        assert!(anchor_seq > 0, "{finding}");
+        let out = dir.join(format!("pack-{index}"));
+        let sequence = anchor_seq.to_string();
+        let run = run_self(
+            &config,
+            "evidence",
+            &[
+                "--session",
+                anchor_session,
+                "--seq",
+                &sequence,
+                "--out",
+                out.to_str().expect("utf8"),
+                "--json",
+            ],
+        );
+        assert!(
+            run.status.success(),
+            "finding {finding} could not be packaged: {run:?}"
+        );
+        let manifest: Value = serde_json::from_slice(&run.stdout).expect("manifest json");
+        assert_eq!(manifest["anchor"]["session"], json!(anchor_session));
+        assert_eq!(manifest["anchor"]["seq"], json!(anchor_seq));
+        assert!(out.join("manifest.json").is_file());
+    }
+    assert!(
+        tool_errors
+            .iter()
+            .all(|finding| finding["session"].as_str() == Some(session_text.as_str()))
+    );
 }
