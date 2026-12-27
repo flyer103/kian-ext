@@ -1,0 +1,56 @@
+# Kian Docker worker pool controller configuration.
+# Copy to /opt/kian/pool/pool.yaml and adjust host paths for the deployment.
+
+kian:
+  config: /srv/kian/kian.yaml
+  db: /srv/kian/kian.db
+  url: http://127.0.0.1:7433
+  cli: /opt/kian/bin/kian
+  request_timeout_ms: 5000
+
+pool:
+  image: kian-worker:local
+  worker_id_prefix: vultr-container-
+  container_prefix: kian-worker-
+  max_workers: 2
+  min_workers: 0
+  # The step capability that makes a job run demand this pool.
+  capability: container
+  # What each container worker declares at registration.
+  capabilities:
+    - container
+    - repo.kian-runtime
+    - repo.kian-ext
+  description: "Vultr Docker container worker (cargo/git/node, shared host 2 vCPU)"
+  network: host
+  register_to: 127.0.0.1:7400
+  workspace_root: /srv/work
+  env_file: /etc/kian/kian.env
+
+  # A slot is one worker id (`<worker_id_prefix><slot>`) and one isolated
+  # workspace: a copy of home_template plus fresh local clones of `repos`.
+  home_template: /srv/kian-pool/template
+  slots_dir: /srv/kian-pool/slots
+  code_root_host: /srv/work/code/github.com/flyer103
+  code_root_guest: /srv/work/code/github.com/flyer103
+  repos:
+    - kian-runtime
+    - kian-ext
+  task_user: builder
+
+  # Read-only toolchains mounted from the host (paths with a trailing mode).
+  mounts:
+    - /opt/kian/bin:/opt/kian/bin:ro
+    - /opt/node:/opt/node:ro
+    - /usr/bin/gh:/usr/bin/gh:ro
+    - /srv/work/.cargo:/srv/work/.cargo:rw
+    - /srv/work/.rustup:/srv/work/.rustup:rw
+
+  # Time an idle container is kept before it is removed with its workspace.
+  idle_grace_ms: 300000
+  # A running container whose worker has not been online for this long is
+  # removed and recreated on the same slot (its workspace is kept).
+  unhealthy_after_ms: 180000
+  poll_interval_ms: 4000
+  startup_timeout_ms: 120000
+  start_backoff_ms: 30000

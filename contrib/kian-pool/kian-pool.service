@@ -1,0 +1,15 @@
+[Unit]
+Description=Kian Docker worker pool controller
+After=network-online.target docker.service kian.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/kian/pool/pool_controller.py --config /opt/kian/pool/pool.yaml
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
