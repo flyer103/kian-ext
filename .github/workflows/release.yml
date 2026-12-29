@@ -1,0 +1,35 @@
+# On a `v*` tag: create the GitHub Release from the committed release notes.
+# The extension workspace is a source release (its crates link a sibling
+# kian-runtime checkout by path), so there are no build artifacts to attach;
+# GitHub's source archives are the deliverable.
+#
+# The notes file is the record of change, as in kian-runtime: its H1 is the
+# release title and its body is the release body. A tag without notes fails
+# before creating anything.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release from docs/releases/<tag>.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::${notes} is missing; write the release notes in the release commit."
+            exit 1
+          fi
+          title="$(head -n1 "$notes" | sed 's/^#[[:space:]]*//')"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" --notes-file "$notes"
