@@ -3,11 +3,13 @@
 //! in-process router on 127.0.0.1:0. Covers the adapter L1 surface: the receive
 //! mapping and drop rules, ring dedupe, the store-and-forward send path (the
 //! spool insert is the receipt, FIFO flush, keyed client ids, allowlist), and
-//! the observable degradation rows (401 pause, unreachable bridge, gap).
+//! the observable degradation rows (401 pause, unreachable bridge, flusher
+//! backoff after a transiently failing pass, gap).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -15,7 +17,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use kian_abi::seams::{ChannelAdapter, ChannelAttachment, ChannelDelivery, ChannelError};
-use kian_ext_dsh_channel::{DEFAULT_MAX_TEXT_BYTES, DshChannel, DshConfig};
+use kian_ext_dsh_channel::spool::Spool;
+use kian_ext_dsh_channel::{
+    DEFAULT_BACKOFF_START, DEFAULT_MAX_TEXT_BYTES, DEFAULT_SPOOL_RETENTION, DshChannel, DshConfig,
+    FLUSHER_BATCH,
+};
 use serde_json::{Value, json};
 
 async fn wait_until<F: FnMut() -> bool>(mut cond: F, ms: u64) {
@@ -65,6 +71,10 @@ impl BridgeMock {
 
     fn push_updates(&self, body: Value) {
         self.updates.lock().unwrap().push_back(body);
+    }
+
+    fn push_send(&self, status: StatusCode, body: Value) {
+        self.sends.lock().unwrap().push_back((status, body));
     }
 
     fn hold_sends(&self, hold: Duration) {
@@ -180,6 +190,10 @@ async fn health_endpoint(State(state): State<Arc<BridgeMock>>, headers: HeaderMa
 
 fn channel_at(bridge_url: &str, topics: &[(&str, &str)]) -> DshChannel {
     let state_dir = std::env::temp_dir().join(format!("kian-dsh-it-{}", uuid::Uuid::new_v4()));
+    channel_in(&state_dir, bridge_url, topics)
+}
+
+fn channel_in(state_dir: &Path, bridge_url: &str, topics: &[(&str, &str)]) -> DshChannel {
     let config = DshConfig::new(
         bridge_url,
         "test-dsh-token",
@@ -187,7 +201,7 @@ fn channel_at(bridge_url: &str, topics: &[(&str, &str)]) -> DshChannel {
             .iter()
             .map(|(conversation, topic)| ((*conversation).to_string(), (*topic).to_string()))
             .collect(),
-        state_dir,
+        state_dir.to_path_buf(),
     );
     DshChannel::new("dsh-main", config).expect("channel builds")
 }
@@ -538,6 +552,59 @@ async fn a_store_and_forward_receipt_survives_an_unreachable_bridge() {
     assert!(receipt.message_id.starts_with("dsh/"));
     wait_until(|| channel.spool_count() == 1, 5_000).await;
     assert_eq!(channel.spool_count(), 1);
+    channel.shutdown();
+}
+
+#[tokio::test]
+async fn a_transiently_failing_flush_pass_backs_off_before_the_next_batch() {
+    let mock = BridgeMock::new();
+    let url = mock.serve().await;
+    for _ in 0..FLUSHER_BATCH {
+        mock.push_send(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false}));
+    }
+    // The rows are spooled before the channel exists: send() starts the flush
+    // driver, and a driver that races the spooling drains a partial first batch.
+    let state_dir = std::env::temp_dir().join(format!("kian-dsh-it-{}", uuid::Uuid::new_v4()));
+    let spool = Spool::open(&state_dir, DEFAULT_SPOOL_RETENTION).expect("spool opens");
+    let created_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as u64;
+    for index in 0..(FLUSHER_BATCH * 2) {
+        spool
+            .insert(
+                &format!("cid-{index}"),
+                "main",
+                "pending",
+                created_at_ms + index as u64,
+            )
+            .expect("row spools");
+    }
+    drop(spool);
+    let channel = channel_in(&state_dir, &url, &[("main", "dsh")]);
+    let _stream = channel.subscribe();
+
+    wait_until(|| mock.send_requests().len() >= FLUSHER_BATCH, 5_000).await;
+    let after_first_pass = mock.send_requests().len();
+    tokio::time::sleep(DEFAULT_BACKOFF_START / 2).await;
+    let mid_backoff = mock.send_requests().len();
+    assert_eq!(
+        after_first_pass, FLUSHER_BATCH,
+        "the first pass drains exactly one batch: {after_first_pass} sends"
+    );
+    assert_eq!(
+        mid_backoff, FLUSHER_BATCH,
+        "the next batch must wait out the pass backoff: {mid_backoff} sends"
+    );
+
+    wait_until(|| mock.send_requests().len() >= FLUSHER_BATCH * 3, 5_000).await;
+    wait_until(|| channel.spool_count() == 0, 5_000).await;
+    assert_eq!(
+        mock.send_requests().len(),
+        FLUSHER_BATCH * 3,
+        "the backoff ends, the retry succeeds and the clean pass needs no further wait"
+    );
+    assert_eq!(channel.spool_count(), 0, "every row drains");
     channel.shutdown();
 }
 
