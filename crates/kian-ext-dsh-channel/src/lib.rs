@@ -649,6 +649,7 @@ async fn run_flusher(inner: Arc<Inner>, mut shutdown: watch::Receiver<bool>) {
             }
             continue;
         }
+        let mut transient_failures = 0usize;
         for row in rows {
             if *shutdown.borrow() {
                 return;
@@ -752,7 +753,21 @@ async fn run_flusher(inner: Arc<Inner>, mut shutdown: watch::Receiver<bool>) {
                         error = %error,
                         "dsh audit: delivery attempt failed; the spool row stays"
                     );
+                    transient_failures += 1;
                 }
+            }
+        }
+        if transient_failures > 0 {
+            let delay = backoff.next();
+            debug!(
+                target: "kian::dsh_channel",
+                channel = %inner.name,
+                failed = transient_failures,
+                delay_ms = delay.as_millis() as u64,
+                "dsh: a flush pass hit transient send failures; backing off before the next batch"
+            );
+            if !sleep_or_shutdown(delay, &mut shutdown).await {
+                return;
             }
         }
     }
