@@ -17,8 +17,8 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Query, State};
 use futures::StreamExt;
-use kian_abi::seams::{ChannelAdapter, ChannelDelivery};
-use kian_ext_lark::{DEFAULT_API_BASE, LarkChannel, LarkConfig};
+use kian_abi::seams::{ChannelAdapter, ChannelDelivery, ChannelEvent};
+use kian_ext_lark::{DEFAULT_API_BASE, LarkChannel, LarkConfig, SUBSCRIBER_CAPACITY};
 use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
@@ -87,20 +87,6 @@ impl FeishuMock {
     /// The history GETs so far, in arrival order.
     fn history_queries(&self) -> Vec<HistoryQuery> {
         self.history_queries.lock().unwrap().clone()
-    }
-
-    /// How many history GETs since `since` (an earlier
-    /// `history_queries().len()`) paged past the newest page.
-    fn paged_requests_since(&self, since: usize) -> usize {
-        self.history_queries()[since..]
-            .iter()
-            .filter(|query| query.page_token.is_some())
-            .count()
-    }
-
-    /// How many history GETs arrived since `since`.
-    fn requests_since(&self, since: usize) -> usize {
-        self.history_queries().len() - since
     }
 
     async fn serve(self: Arc<Self>) -> String {
@@ -174,7 +160,9 @@ async fn history_endpoint(
     // Served in the requested order: `ByCreateTimeAsc` (the API's
     // default) oldest-first, anything else newest-first. The page
     // token is an offset into that order (opaque on the wire, an
-    // integer here so tests can read the walk).
+    // integer here so tests can read the walk). Only the page is
+    // copied out under the lock, so a 32-page walk stays fast on a
+    // chat with thousands of messages.
     let chat_id = query.get("container_id").cloned().unwrap_or_default();
     let page_size: usize = query
         .get("page_size")
@@ -185,23 +173,26 @@ async fn history_endpoint(
         .get("page_token")
         .and_then(|token| token.parse().ok())
         .unwrap_or(0);
-    let mut history = state
-        .chats
-        .lock()
-        .unwrap()
-        .get(&chat_id)
-        .cloned()
-        .unwrap_or_default();
-    if query.get("sort_type").map(String::as_str) != Some("ByCreateTimeAsc") {
-        history.reverse();
-    }
-    let items: Vec<Value> = history
-        .iter()
-        .skip(offset)
-        .take(page_size)
-        .cloned()
-        .collect();
-    let has_more = offset + items.len() < history.len();
+    let ascending = query.get("sort_type").map(String::as_str) == Some("ByCreateTimeAsc");
+    let (items, has_more) = {
+        let chats = state.chats.lock().unwrap();
+        let history: &[Value] = chats.get(&chat_id).map(Vec::as_slice).unwrap_or(&[]);
+        let items: Vec<Value> = if ascending {
+            history
+                .iter()
+                .skip(offset)
+                .take(page_size)
+                .cloned()
+                .collect()
+        } else {
+            // Newest first: count back from the end of the chronology.
+            let end = history.len().saturating_sub(offset);
+            let start = end.saturating_sub(page_size);
+            history[start..end].iter().rev().cloned().collect()
+        };
+        let has_more = offset + items.len() < history.len();
+        (items, has_more)
+    };
     let next = (offset + items.len()).to_string();
     Json(json!({
         "code": 0,
@@ -262,6 +253,11 @@ fn app_message(message_id: &str, chat_id: &str) -> Value {
 }
 
 fn lark_config(base: &str, topics: &[(&str, &str)]) -> LarkConfig {
+    lark_config_polling(base, topics, Duration::from_millis(20))
+}
+
+/// A lark config whose receive loop ticks every `interval`.
+fn lark_config_polling(base: &str, topics: &[(&str, &str)], interval: Duration) -> LarkConfig {
     LarkConfig {
         app_id: "cli_mock".into(),
         app_secret: "mock-secret".into(),
@@ -270,7 +266,7 @@ fn lark_config(base: &str, topics: &[(&str, &str)]) -> LarkConfig {
             .iter()
             .map(|(c, t)| ((*c).to_string(), (*t).to_string()))
             .collect(),
-        poll_interval: Duration::from_millis(20),
+        poll_interval: interval,
     }
 }
 
@@ -285,7 +281,7 @@ fn force_no_proxy() {
 /// Reads the stream until it stays quiet for `quiet`, returning the
 /// event ids in arrival order.
 async fn drain_until_quiet(
-    stream: &mut futures::stream::BoxStream<'static, kian_abi::seams::ChannelEvent>,
+    stream: &mut futures::stream::BoxStream<'static, ChannelEvent>,
     quiet: Duration,
 ) -> Vec<String> {
     let mut ids = Vec::new();
@@ -293,6 +289,80 @@ async fn drain_until_quiet(
         ids.push(event.event_id);
     }
     ids
+}
+
+/// Reads exactly `n` events (5s each), returning the event ids in
+/// arrival order.
+async fn read_n(
+    stream: &mut futures::stream::BoxStream<'static, ChannelEvent>,
+    n: usize,
+) -> Vec<String> {
+    let mut ids = Vec::with_capacity(n);
+    for _ in 0..n {
+        let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("an event within 5s")
+            .expect("stream open");
+        ids.push(event.event_id);
+    }
+    ids
+}
+
+/// The next event, within 5s.
+async fn next_event(
+    stream: &mut futures::stream::BoxStream<'static, ChannelEvent>,
+) -> ChannelEvent {
+    tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("an event within 5s")
+        .expect("stream open")
+}
+
+/// Splits history GETs into ticks: a tick starts at every newest-page
+/// request (no page token) and runs until the next one. A leading
+/// partial tick (the slice began mid-walk) is dropped; the last tick is
+/// partial only if the slice ended mid-walk.
+fn ticks(queries: &[HistoryQuery]) -> Vec<Vec<HistoryQuery>> {
+    let starts: Vec<usize> = queries
+        .iter()
+        .enumerate()
+        .filter(|(_, query)| query.page_token.is_none())
+        .map(|(index, _)| index)
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| {
+            let end = starts.get(n + 1).copied().unwrap_or(queries.len());
+            queries[start..end].to_vec()
+        })
+        .collect()
+}
+
+/// `requests` history GETs: one newest-page request, then the
+/// continuation pages at the mock's offsets (50 apart) — the shape of a
+/// tick that read that many pages.
+fn assert_walk(tick: &[HistoryQuery], requests: usize) {
+    assert_eq!(tick.len(), requests, "a {requests}-page walk: {tick:?}");
+    for (page, query) in tick.iter().enumerate() {
+        assert_eq!(query.sort_type.as_deref(), Some("ByCreateTimeDesc"));
+        assert_eq!(query.page_size.as_deref(), Some("50"));
+        assert_eq!(
+            query.page_token,
+            (page > 0).then(|| (page * 50).to_string()),
+            "page {page}: {query:?}"
+        );
+    }
+}
+
+fn assert_chronological<T: PartialOrd + std::fmt::Debug>(ids: &[T], what: &str) {
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "{what}: chronological order, got {} ids from {:?} to {:?}",
+        ids.len(),
+        ids.first(),
+        ids.last()
+    );
 }
 
 #[tokio::test]
@@ -449,15 +519,18 @@ async fn poll_failures_are_honest_but_not_fatal() {
 }
 
 // ---------------------------------------------------------------------------
-// The history walk: newest page first, stops at the first all-seen page.
+// The history walk: newest page first, stops at the first read page; what
+// it reads is delivered `SUBSCRIBER_CAPACITY` per tick.
 // ---------------------------------------------------------------------------
 
 /// A chat with more history than one walk can read (33 pages against
 /// the 32-page bound) stays reachable: the walk reads the *newest*
-/// window — never the oldest 1600 — and emits it in chronological
-/// order. Once that window is seen, a quiet tick costs exactly one
-/// page; a new message costs two (the boundary page plus the all-seen
-/// page under it), and then the newest message surfaces.
+/// window — never the oldest 1600 — and the whole window is delivered
+/// in chronological order, newest last, paced at the subscriber queue
+/// bound per tick (nothing is marked read before it is delivered).
+/// Once the window is delivered, a quiet tick costs exactly one page; a
+/// new message costs two (the boundary page plus the read page under
+/// it), and then the newest message surfaces.
 #[tokio::test]
 async fn poll_reads_the_newest_window_and_steady_state_costs_one_page() {
     force_no_proxy();
@@ -473,73 +546,60 @@ async fn poll_reads_the_newest_window_and_steady_state_costs_one_page() {
         .expect("valid lark config");
     let mut stream = channel.subscribe();
 
-    // The backlog tick: whatever the bounded subscriber queue kept is
-    // in chronological order and starts at the oldest message of the
-    // newest window (om_0051), not at om_0001.
-    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("the backlog within 5s")
-        .expect("stream open");
+    // The backlog: the entire newest window, om_0051..=om_1650, paced at
+    // SUBSCRIBER_CAPACITY per tick and in chronological order.
+    let first = next_event(&mut stream).await;
     let mut ids = vec![first.event_id];
     ids.extend(drain_until_quiet(&mut stream, Duration::from_millis(150)).await);
-    assert!(ids.len() >= 2, "the backlog surfaced: {ids:?}");
-    assert_eq!(ids[0], "om_0051");
+    let expected: Vec<String> = (51..=1650).map(|n| format!("om_{n:04}")).collect();
+    assert_eq!(ids, expected, "the whole newest window, chronological");
+    assert_eq!(channel.dropped_pending(), 0);
+
+    // The first tick walked exactly the 32 newest pages and never asked
+    // for the 33rd; every tick after it (the paced delivery) read one page.
+    let walks = ticks(&mock.history_queries());
+    assert_walk(&walks[0], 32);
     assert!(
-        ids.windows(2).all(|pair| pair[0] < pair[1]),
-        "chronological order, got {ids:?}"
+        walks[1..].iter().all(|tick| tick.len() == 1),
+        "a tick that only delivers reads one page: {:?}",
+        &walks[1..]
     );
 
-    // The first tick walked exactly the 32 newest pages, newest first,
-    // 50 per page, and never asked for the 33rd.
-    let queries = mock.history_queries();
-    assert!(queries.len() >= 32, "at least one full walk: {queries:?}");
-    for (page, query) in queries[..32].iter().enumerate() {
-        assert_eq!(query.sort_type.as_deref(), Some("ByCreateTimeDesc"));
-        assert_eq!(query.page_size.as_deref(), Some("50"));
-        let expected = (page > 0).then(|| (page * 50).to_string());
-        assert_eq!(query.page_token, expected, "page {page}: {query:?}");
-    }
-
-    // Steady state: every tick reads the newest page, finds it seen,
+    // Steady state: every tick reads the newest page, finds it read,
     // and stops — one request per tick, none past the first page.
     let before = mock.history_queries().len();
     tokio::time::sleep(Duration::from_millis(150)).await;
+    let steady = ticks(&mock.history_queries()[before..]);
     assert!(
-        mock.requests_since(before) >= 3,
-        "ticks ran while nothing changed"
+        steady.len() >= 3,
+        "ticks ran while nothing changed: {steady:?}"
     );
-    let steady = mock.history_queries()[before..].to_vec();
-    assert_eq!(
-        mock.paged_requests_since(before),
-        0,
+    assert!(
+        steady.iter().all(|tick| tick.len() == 1),
         "a quiet tick never pages past the newest page: {steady:?}"
     );
 
-    // A new message past the bound surfaces, and only the tick that
-    // found it read a second page.
+    // A new message surfaces, and exactly one tick — the one that found
+    // it — read a second page: the boundary page, then the read page.
     let before = mock.history_queries().len();
     mock.put_message("oc_chat1", user_message("om_1651", "oc_chat1", "fresh"));
-    let fresh = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("fresh within 5s")
-        .expect("stream open");
+    let fresh = next_event(&mut stream).await;
     assert_eq!(fresh.event_id, "om_1651");
-    let after = mock.history_queries()[before..].to_vec();
+    let after = ticks(&mock.history_queries()[before..]);
+    let boundary: Vec<_> = after.iter().filter(|tick| tick.len() > 1).collect();
+    assert_eq!(boundary.len(), 1, "exactly one boundary tick: {after:?}");
+    assert_walk(boundary[0], 2);
     assert!(
-        after.iter().any(|query| query.page_token.is_none()),
-        "the tick started at the newest page: {after:?}"
-    );
-    assert_eq!(
-        mock.paged_requests_since(before),
-        1,
-        "one boundary page, then an all-seen page: {after:?}"
+        after.iter().all(|tick| tick.len() == 1 || tick.len() == 2),
+        "no tick read past the read page: {after:?}"
     );
 }
 
 /// The newest page holding nothing surfacing (a wall of the app's own
-/// replies) is not an all-seen page: the walk keeps going and the user
-/// message behind it surfaces. Steady state then reads that page plus
-/// the all-seen page under it — two pages per tick, never more.
+/// replies) does not end the first walk: the user message behind it
+/// surfaces. The walk remembers the ids of everything it reads that
+/// never surfaces, so from then on that page counts as read — a quiet
+/// tick reads it and stops: one page, never more.
 #[tokio::test]
 async fn a_page_of_only_app_replies_does_not_end_the_walk() {
     force_no_proxy();
@@ -558,30 +618,205 @@ async fn a_page_of_only_app_replies_does_not_end_the_walk() {
     let channel = LarkChannel::new("lark", lark_config(&base, &[("oc_chat1", "ci")]))
         .expect("valid lark config");
     let mut stream = channel.subscribe();
-    let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("an event within 5s")
-        .expect("stream open");
+    let event = next_event(&mut stream).await;
     assert_eq!(event.event_id, "om_user");
     let none = tokio::time::timeout(Duration::from_millis(150), stream.next()).await;
     assert!(none.is_err() || none.unwrap().is_none());
 
+    // The first walk went under the wall: the newest page, then the
+    // page with the user message. Every tick since reads one page: the
+    // wall's ids are remembered as read.
+    let walks = ticks(&mock.history_queries());
+    assert_walk(&walks[0], 2);
+    assert!(walks.len() >= 4, "ticks ran: {:?}", &walks[1..]);
+    assert!(
+        walks[1..].iter().all(|tick| tick.len() == 1),
+        "a quiet tick reads only the wall page: {:?}",
+        &walks[1..]
+    );
+}
+
+/// The window is a lossy boundary, by design: more new messages than
+/// one window between two ticks (1700 against 1600) surface only the
+/// newest window — what sits between the previous read and the window
+/// (om_0002..=om_0101) is left behind for good, never fetched on a later
+/// tick — and the chat stays reachable for what comes after.
+#[tokio::test]
+async fn a_burst_larger_than_the_window_leaves_its_oldest_part_behind() {
+    force_no_proxy();
+    let mock = FeishuMock::new();
+    mock.put_message(
+        "oc_chat1",
+        user_message("om_0001", "oc_chat1", "before the burst"),
+    );
+    let base = mock.clone().serve().await;
+    let channel = LarkChannel::new("lark", lark_config(&base, &[("oc_chat1", "ci")]))
+        .expect("valid lark config");
+    let mut stream = channel.subscribe();
+    let first = next_event(&mut stream).await;
+    assert_eq!(first.event_id, "om_0001");
+
+    // The burst lands between two ticks.
+    let before = mock.history_queries().len();
+    for n in 2..=1701 {
+        mock.put_message(
+            "oc_chat1",
+            user_message(&format!("om_{n:04}"), "oc_chat1", "burst"),
+        );
+    }
+    let next = next_event(&mut stream).await;
+    let mut ids = vec![next.event_id];
+    ids.extend(drain_until_quiet(&mut stream, Duration::from_millis(150)).await);
+    let expected: Vec<String> = (102..=1701).map(|n| format!("om_{n:04}")).collect();
+    assert_eq!(
+        ids, expected,
+        "only the newest window surfaces, om_0002..=om_0101 are left behind"
+    );
+
+    // One tick read the full 32 pages; every other tick read one — the
+    // walk does not go back for what was left behind.
+    let after = ticks(&mock.history_queries()[before..]);
+    let full: Vec<_> = after.iter().filter(|tick| tick.len() > 1).collect();
+    assert_eq!(full.len(), 1, "exactly one full walk: {after:?}");
+    assert_walk(full[0], 32);
+    assert!(
+        after.iter().all(|tick| tick.len() == 1 || tick.len() == 32),
+        "no other tick paged: {after:?}"
+    );
+
+    // Steady state is one page per tick, and the chat is not deaf.
     let before = mock.history_queries().len();
     tokio::time::sleep(Duration::from_millis(150)).await;
-    let steady = &mock.history_queries()[before..];
-    let newest_pages = steady.iter().filter(|q| q.page_token.is_none()).count();
-    assert!(newest_pages >= 3, "ticks ran: {steady:?}");
-    assert_eq!(
-        newest_pages,
-        steady.len() - newest_pages,
-        "two pages per tick: {steady:?}"
-    );
+    let steady = ticks(&mock.history_queries()[before..]);
+    assert!(steady.len() >= 3, "ticks ran: {steady:?}");
     assert!(
-        steady
-            .iter()
-            .all(|q| q.page_token.as_deref().is_none_or(|t| t == "50")),
-        "never past the all-seen page: {steady:?}"
+        steady.iter().all(|tick| tick.len() == 1),
+        "a quiet tick reads one page: {steady:?}"
     );
+    mock.put_message(
+        "oc_chat1",
+        user_message("om_1702", "oc_chat1", "after the burst"),
+    );
+    let after_burst = next_event(&mut stream).await;
+    assert_eq!(after_burst.event_id, "om_1702");
+}
+
+/// The seen ring is per chat: a chat that keeps feeding the loop more
+/// than one ring of ids (three full windows) never evicts a quiet chat's
+/// newest page — which would read as new again and resurface. Every
+/// event arrives exactly once, and the quiet chat's message is not stuck
+/// behind the other chat's backlog: delivery is round-robin.
+#[tokio::test]
+async fn a_busy_chat_does_not_evict_a_quiet_chats_seen_page() {
+    force_no_proxy();
+    let mock = FeishuMock::new();
+    mock.put_message("oc_quiet", user_message("om_quiet", "oc_quiet", "hi"));
+    let busy = |from: usize| {
+        for n in from..from + 1600 {
+            mock.put_message(
+                "oc_busy",
+                user_message(&format!("om_busy_{n:04}"), "oc_busy", "burst"),
+            );
+        }
+    };
+    busy(1);
+    let base = mock.clone().serve().await;
+    let channel = LarkChannel::new(
+        "lark",
+        lark_config(&base, &[("oc_busy", "ci"), ("oc_quiet", "ops")]),
+    )
+    .expect("valid lark config");
+    let mut stream = channel.subscribe();
+
+    // Three windows of busy traffic, each delivered before the next lands.
+    let mut ids = Vec::new();
+    for round in 0..3 {
+        if round > 0 {
+            busy(1 + round * 1600);
+        }
+        ids.extend(drain_until_quiet(&mut stream, Duration::from_millis(150)).await);
+    }
+    assert_eq!(ids.len(), 3 * 1600 + 1, "everything arrived: {}", ids.len());
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "no event resurfaced");
+    assert_eq!(channel.dropped_pending(), 0);
+    assert_eq!(channel.dropped_full(), 0);
+
+    // The quiet chat's one message arrived on the first tick, not after
+    // the busy chat's whole first window.
+    let quiet_at = ids
+        .iter()
+        .position(|id| id == "om_quiet")
+        .expect("the quiet chat's message arrived");
+    assert!(quiet_at < SUBSCRIBER_CAPACITY, "om_quiet at {quiet_at}");
+    assert!(
+        ids.contains(&"om_busy_4800".to_string()),
+        "the newest busy message arrived"
+    );
+    let busy_ids: Vec<&String> = ids.iter().filter(|id| id.starts_with("om_busy_")).collect();
+    assert_chronological(&busy_ids, "the busy chat");
+}
+
+/// A chat's undelivered backlog is bounded at one window: when a second
+/// full window lands before the first is delivered, the oldest pending
+/// events are dropped (counted and audit-logged) and the newest window is
+/// what gets delivered. A slower cadence keeps the second window between
+/// two ticks.
+#[tokio::test]
+async fn a_backlog_past_one_window_drops_its_oldest_pending_events() {
+    force_no_proxy();
+    let mock = FeishuMock::new();
+    for n in 1..=1600 {
+        mock.put_message(
+            "oc_chat1",
+            user_message(&format!("om_{n:04}"), "oc_chat1", "first window"),
+        );
+    }
+    let base = mock.clone().serve().await;
+    let channel = LarkChannel::new(
+        "lark",
+        lark_config_polling(&base, &[("oc_chat1", "ci")], Duration::from_millis(100)),
+    )
+    .expect("valid lark config");
+    let mut stream = channel.subscribe();
+
+    // Tick 1 reads the window and delivers its first 256.
+    let first = read_n(&mut stream, SUBSCRIBER_CAPACITY).await;
+    assert_eq!(first[0], "om_0001");
+    assert_eq!(first[255], "om_0256");
+
+    // A second full window lands before tick 2.
+    for n in 1601..=3200 {
+        mock.put_message(
+            "oc_chat1",
+            user_message(&format!("om_{n:04}"), "oc_chat1", "second window"),
+        );
+    }
+    // Tick 2 delivers om_0257..=om_0512, then the bound is hit with 2688
+    // pending: om_0513..=om_1600 (1088) are dropped. The ticks after
+    // deliver the second window whole.
+    let rest = drain_until_quiet(&mut stream, Duration::from_millis(250)).await;
+    assert_eq!(channel.dropped_pending(), 1088);
+    assert_eq!(
+        rest.len(),
+        SUBSCRIBER_CAPACITY + 1600,
+        "delivered: {}",
+        rest.len()
+    );
+    assert_eq!(rest[0], "om_0257");
+    assert_eq!(rest[255], "om_0512");
+    assert_eq!(rest[256], "om_1601");
+    assert_eq!(rest[SUBSCRIBER_CAPACITY + 1600 - 1], "om_3200");
+    assert!(
+        !rest
+            .iter()
+            .any(|id| (513..=1600).any(|n| id == &format!("om_{n:04}"))),
+        "the dropped events never arrive"
+    );
+    assert_chronological(&rest[..256], "the rest of the first window");
+    assert_chronological(&rest[256..], "the second window");
 }
 
 // ---------------------------------------------------------------------------
