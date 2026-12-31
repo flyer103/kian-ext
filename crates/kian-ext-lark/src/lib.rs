@@ -10,11 +10,16 @@
 //!   documented long-poll-shaped read: page through new messages on a
 //!   configurable cadence). No inbound webhook server this round — the
 //!   adapter pulls. Each configured chat id (a key of the topic-mapping
-//!   table) is polled every cadence tick; `message_id` is the durable
-//!   idempotency key (`ChannelEvent.event_id`), so admission dedupes
-//!   across polls *and* across restarts. Messages sent by the app
-//!   itself (`sender_type: "app"`) never surface — the bot reading its
-//!   own replies would be an echo loop — and neither do recalled
+//!   table) is polled every cadence tick, newest page first, and the
+//!   walk stops at the first page it has already surfaced — a quiet
+//!   tick costs one page, and a chat with more history than one walk
+//!   can read never goes deaf (only its oldest messages are left
+//!   behind). Surfaced events are emitted in chronological order;
+//!   `message_id` is the durable idempotency key
+//!   (`ChannelEvent.event_id`), so admission dedupes across polls *and*
+//!   across restarts. Messages sent by the app itself
+//!   (`sender_type: "app"`) never surface — the bot reading its own
+//!   replies would be an echo loop — and neither do recalled
 //!   (`deleted`) messages.
 //! - **Send** — the IM send API (`POST /open-apis/im/v1/messages`),
 //!   `receive_id_type` derived from the delivery target's key
@@ -78,9 +83,12 @@ pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(5_000);
 /// slow consumer's copy is dropped with an audit line, never a block).
 pub const SUBSCRIBER_CAPACITY: usize = 256;
 
-/// How many distinct message ids the poll loop remembers (the in-memory
-/// dedupe ring; the durable guard is admission's `event_id` idempotency,
-/// so this only bounds re-surfacing between polls).
+/// How many distinct message ids the poll loop remembers, at minimum
+/// (the in-memory dedupe ring; the durable guard is admission's
+/// `event_id` idempotency, so this only bounds re-surfacing between
+/// polls). The history walk also reads the ring to know where to stop
+/// paging, so the ring is sized up to one read window per polled chat
+/// ([`seen_ring_capacity`]).
 const SEEN_RING_CAPACITY: usize = 4096;
 
 /// Refresh the tenant token this long before its documented expiry.
@@ -91,6 +99,13 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Page size for the history read (API-documented range 1–50).
 const PAGE_SIZE: usize = 50;
+
+/// Upper bound on history pages read per chat per tick (a chat with
+/// pathological pagination must not pin the loop). With the
+/// newest-first walk this is the backlog window: at most
+/// `MAX_PAGES * PAGE_SIZE` newest messages surface per tick; what is
+/// older is left behind rather than fetched.
+const MAX_PAGES: usize = 32;
 
 /// Feishu error codes that mean "your tenant token is stale" — one
 /// honest refresh-and-retry, then the error stands.
@@ -242,10 +257,10 @@ impl LarkChannel {
         }
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move {
-            let mut seen = SeenRing::new(SEEN_RING_CAPACITY);
+            let mut seen = SeenRing::new(seen_ring_capacity(inner.config.topics.len()));
             loop {
                 for (chat_id, topic) in &inner.config.topics {
-                    match poll_chat(&inner, chat_id, topic).await {
+                    match poll_chat(&inner, chat_id, topic, &seen).await {
                         Ok(events) => {
                             for event in events {
                                 if seen.insert(event.event_id.clone()) {
@@ -308,6 +323,12 @@ impl SeenRing {
         }
     }
 
+    /// True iff the id is in the ring (the read-only half: the history
+    /// walk asks this to decide whether a page is already behind it).
+    fn contains(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
+
     /// True iff the id was not seen before (and is now remembered).
     fn insert(&mut self, id: String) -> bool {
         if self.set.contains(&id) {
@@ -321,6 +342,15 @@ impl SeenRing {
         self.order.push_back(id.clone());
         self.set.insert(id)
     }
+}
+
+/// The seen ring size for `chats` polled chats: never smaller than
+/// one full read window per chat. The walk stops at the first all-seen
+/// page, so an id evicted between ticks would read as new again and
+/// re-page (and re-fan) its whole window every tick — exactly when
+/// several chats carry a backlog larger than the ring.
+fn seen_ring_capacity(chats: usize) -> usize {
+    SEEN_RING_CAPACITY.max(chats.saturating_mul(MAX_PAGES).saturating_mul(PAGE_SIZE))
 }
 
 /// Fans one event out to every live subscriber (bounded `try_send`;
@@ -348,25 +378,29 @@ fn fan_out(inner: &Inner, event: ChannelEvent) {
     }
 }
 
-/// Pages through the chat history once and maps every surfacing
-/// message to a `ChannelEvent` (newest page last; order within a page
-/// is the API's `ByCreateTimeAsc`).
+/// Pages through the chat history once, newest page first
+/// (`ByCreateTimeDesc`), and stops at the first page whose surfacing
+/// messages are all in the seen ring: everything older was surfaced on
+/// an earlier poll, so reading it again would only spend budget. A
+/// page with nothing surfacing (a wall of the app's own replies) does
+/// not count as seen — the walk keeps going under it. Returns the
+/// walk's events in chronological order (newest last); the caller owns
+/// the dedupe.
 async fn poll_chat(
     inner: &Inner,
     chat_id: &str,
     topic: &str,
+    seen: &SeenRing,
 ) -> Result<Vec<ChannelEvent>, ChannelError> {
     let token = channel_token(inner).await?;
     let base = format!("{}{MESSAGES_PATH}", inner.config.api_base);
     let mut events = Vec::new();
     let mut page_token: Option<String> = None;
-    // Hard page bound: a chat with pathological pagination must not
-    // pin the loop forever (honest bounded work per tick).
-    for _ in 0..32 {
+    for _ in 0..MAX_PAGES {
         let mut request = inner.http.get(&base).query(&[
             ("container_id_type", "chat"),
             ("container_id", chat_id),
-            ("sort_type", "ByCreateTimeAsc"),
+            ("sort_type", "ByCreateTimeDesc"),
             ("page_size", &PAGE_SIZE.to_string()),
         ]);
         if let Some(token) = &page_token {
@@ -388,28 +422,35 @@ async fn poll_chat(
             )));
         }
         let data = value.get("data").cloned().unwrap_or(Value::Null);
-        if let Some(items) = data.get("items").and_then(Value::as_array) {
-            for item in items {
-                if let Some(event) = message_to_event(&inner.name, chat_id, topic, item) {
-                    events.push(event);
-                }
-            }
+        let page: Vec<ChannelEvent> = data
+            .get("items")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| message_to_event(&inner.name, chat_id, topic, item))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Descending order: newest page first, newest message first
+        // within the page.
+        let all_seen = !page.is_empty() && page.iter().all(|event| seen.contains(&event.event_id));
+        events.extend(page);
+        if all_seen {
+            break;
         }
-        match data.get("has_more").and_then(Value::as_bool) {
-            Some(true) => {
-                let next = data
-                    .get("page_token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if next.is_empty() {
-                    return Ok(events); // has_more without a token: stop honestly
-                }
-                page_token = Some(next);
-            }
-            _ => return Ok(events),
+        let has_more = data.get("has_more").and_then(Value::as_bool) == Some(true);
+        let next = data
+            .get("page_token")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !has_more || next.is_empty() {
+            break; // end of history, or has_more without a token: stop honestly
         }
+        page_token = Some(next.to_string());
     }
+    // The walk read newest-first; emit oldest-first.
+    events.reverse();
     Ok(events)
 }
 
@@ -794,7 +835,10 @@ fn refuse_keyed_delivery(channel: &str, delivery: &ChannelDelivery) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{LarkChannel, LarkConfig, LarkError, SeenRing, message_to_event};
+    use super::{
+        LarkChannel, LarkConfig, LarkError, MAX_PAGES, PAGE_SIZE, SEEN_RING_CAPACITY, SeenRing,
+        message_to_event, seen_ring_capacity,
+    };
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::time::Duration;
@@ -971,5 +1015,18 @@ mod tests {
         assert!(ring.insert("c".into())); // evicts "a"
         assert!(ring.insert("a".into())); // "a" is new again
         assert!(!ring.insert("c".into()));
+        assert!(ring.contains("a") && ring.contains("c"));
+        assert!(!ring.contains("b")); // evicted with the second "a"
+    }
+
+    #[test]
+    fn seen_ring_holds_one_read_window_per_chat() {
+        // Few chats: the floor stands.
+        assert_eq!(seen_ring_capacity(0), SEEN_RING_CAPACITY);
+        assert_eq!(seen_ring_capacity(2), SEEN_RING_CAPACITY);
+        // Many chats: one window (MAX_PAGES x PAGE_SIZE ids) each.
+        assert_eq!(seen_ring_capacity(4), 4 * MAX_PAGES * PAGE_SIZE);
+        assert!(seen_ring_capacity(4) > SEEN_RING_CAPACITY);
+        assert_eq!(seen_ring_capacity(usize::MAX), usize::MAX); // saturates
     }
 }
