@@ -10,11 +10,23 @@
 //!   documented long-poll-shaped read: page through new messages on a
 //!   configurable cadence). No inbound webhook server this round — the
 //!   adapter pulls. Each configured chat id (a key of the topic-mapping
-//!   table) is polled every cadence tick; `message_id` is the durable
-//!   idempotency key (`ChannelEvent.event_id`), so admission dedupes
-//!   across polls *and* across restarts. Messages sent by the app
-//!   itself (`sender_type: "app"`) never surface — the bot reading its
-//!   own replies would be an echo loop — and neither do recalled
+//!   table) is polled every cadence tick, newest page first, and the
+//!   walk stops at the first page it has already read — a quiet tick
+//!   costs one page, and a chat with more history than one walk can
+//!   read never goes deaf: the newest `MAX_PAGES * PAGE_SIZE` messages
+//!   are the window and what is older is left behind for good (a
+//!   restart surfaces only each chat's newest window; a burst larger
+//!   than the window between two ticks loses what sits between the
+//!   previous read and the window). What a tick reads is queued per
+//!   chat and delivered in chronological order, at most
+//!   `SUBSCRIBER_CAPACITY` events per tick across all chats, so the
+//!   whole window reaches a subscriber that drains each tick; a chat
+//!   whose undelivered queue grows past one window drops its oldest
+//!   with an audit line. `message_id` is the durable idempotency key
+//!   (`ChannelEvent.event_id`), so admission dedupes across polls *and*
+//!   across restarts. Messages sent by the app itself
+//!   (`sender_type: "app"`) never surface — the bot reading its own
+//!   replies would be an echo loop — and neither do recalled
 //!   (`deleted`) messages.
 //! - **Send** — the IM send API (`POST /open-apis/im/v1/messages`),
 //!   `receive_id_type` derived from the delivery target's key
@@ -76,11 +88,19 @@ pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(5_000);
 
 /// Per-subscriber inbound queue bound (the MockChannel discipline: a
 /// slow consumer's copy is dropped with an audit line, never a block).
+/// Also the per-tick delivery budget: the loop hands out at most this
+/// many events per tick in total, so a subscriber that drains once a
+/// tick never loses a copy to a backlog (see [`PENDING_CAPACITY`]).
 pub const SUBSCRIBER_CAPACITY: usize = 256;
 
-/// How many distinct message ids the poll loop remembers (the in-memory
-/// dedupe ring; the durable guard is admission's `event_id` idempotency,
-/// so this only bounds re-surfacing between polls).
+/// How many distinct message ids the poll loop remembers per polled
+/// chat (the in-memory dedupe ring; the durable guard is admission's
+/// `event_id` idempotency, so this only bounds re-surfacing between
+/// polls). The history walk reads the ring to know where to stop
+/// paging, so it holds at least one read window: an id evicted while
+/// still within the window would read as new again and re-surface. One
+/// ring per chat — a busy chat's backlog never evicts a quiet chat's
+/// newest page.
 const SEEN_RING_CAPACITY: usize = 4096;
 
 /// Refresh the tenant token this long before its documented expiry.
@@ -91,6 +111,28 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Page size for the history read (API-documented range 1–50).
 const PAGE_SIZE: usize = 50;
+
+/// Upper bound on history pages read per chat per tick (a chat with
+/// pathological pagination must not pin the loop). With the
+/// newest-first walk this is the backlog window: at most
+/// `MAX_PAGES * PAGE_SIZE` newest messages are read per tick, and what
+/// is older is left behind for good — the walk never goes back below a
+/// read page, so a burst larger than the window between two ticks (or
+/// a restart into a longer history) loses what sits between the
+/// previous read and the window. Bounded and deliberate: the durable
+/// guard is admission's `event_id` idempotency, which only covers what
+/// was surfaced.
+const MAX_PAGES: usize = 32;
+
+/// Per-chat bound on events read but not yet delivered: one read
+/// window. Each tick delivers at most [`SUBSCRIBER_CAPACITY`] events in
+/// total, so a backlog drains over several ticks; if new reads pile up
+/// faster than that, the oldest undelivered events are dropped with an
+/// audit line (the newest are kept: a live bot cares most about the
+/// latest messages).
+const PENDING_CAPACITY: usize = MAX_PAGES * PAGE_SIZE;
+
+const _: () = assert!(SEEN_RING_CAPACITY >= MAX_PAGES * PAGE_SIZE);
 
 /// Feishu error codes that mean "your tenant token is stale" — one
 /// honest refresh-and-retry, then the error stands.
@@ -183,6 +225,7 @@ struct Inner {
     subscribers: Mutex<Vec<tokio::sync::mpsc::Sender<ChannelEvent>>>,
     poll_started: AtomicBool,
     dropped_full: AtomicU64,
+    dropped_pending: AtomicU64,
 }
 
 struct TokenState {
@@ -210,6 +253,7 @@ impl LarkChannel {
                 subscribers: Mutex::new(Vec::new()),
                 poll_started: AtomicBool::new(false),
                 dropped_full: AtomicU64::new(0),
+                dropped_pending: AtomicU64::new(0),
             }),
         })
     }
@@ -231,25 +275,40 @@ impl LarkChannel {
         self.inner.dropped_full.load(Ordering::Relaxed)
     }
 
+    /// How many inbound events were dropped because a chat's undelivered
+    /// backlog exceeded one read window (the bounded-backlog observability
+    /// point).
+    pub fn dropped_pending(&self) -> u64 {
+        self.inner.dropped_pending.load(Ordering::Relaxed)
+    }
+
     /// Starts the shared receive loop exactly once (idempotent across
-    /// any number of `subscribe` calls). The loop polls every mapped
-    /// chat each cadence tick; transport failures are audit-logged and
-    /// retried on the next tick — the durable idempotency key makes a
-    /// retry always safe.
+    /// any number of `subscribe` calls). Each tick walks every mapped
+    /// chat, then delivers up to [`SUBSCRIBER_CAPACITY`] pending events
+    /// across all chats, then bounds each chat's backlog; transport
+    /// failures are audit-logged and retried on the next tick — the
+    /// durable idempotency key makes a retry always safe.
     fn start_poll_loop(&self) {
         if self.inner.poll_started.swap(true, Ordering::SeqCst) {
             return;
         }
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move {
-            let mut seen = SeenRing::new(SEEN_RING_CAPACITY);
+            let mut chats: BTreeMap<String, ChatState> = inner
+                .config
+                .topics
+                .keys()
+                .map(|chat_id| (chat_id.clone(), ChatState::new()))
+                .collect();
             loop {
-                for (chat_id, topic) in &inner.config.topics {
-                    match poll_chat(&inner, chat_id, topic).await {
+                for (chat_id, state) in &mut chats {
+                    let chat_id = chat_id.as_str();
+                    let topic = &inner.config.topics[chat_id];
+                    match poll_chat(&inner, chat_id, topic, &mut state.seen).await {
                         Ok(events) => {
                             for event in events {
-                                if seen.insert(event.event_id.clone()) {
-                                    fan_out(&inner, event);
+                                if state.seen.insert(event.event_id.clone()) {
+                                    state.pending.push_back(event);
                                 }
                             }
                         }
@@ -262,6 +321,25 @@ impl LarkChannel {
                                 "lark audit: chat poll failed, retried next tick"
                             );
                         }
+                    }
+                }
+                drain_pending(&inner, &mut chats, SUBSCRIBER_CAPACITY);
+                for (chat_id, state) in &mut chats {
+                    let overflow = state.pending.len().saturating_sub(PENDING_CAPACITY);
+                    for _ in 0..overflow {
+                        state.pending.pop_front();
+                    }
+                    if overflow > 0 {
+                        inner
+                            .dropped_pending
+                            .fetch_add(overflow as u64, Ordering::Relaxed);
+                        warn!(
+                            target: "kian::lark_channel",
+                            channel = %inner.name,
+                            chat_id = %chat_id,
+                            dropped = overflow,
+                            "lark audit: chat backlog past one window, oldest pending events dropped"
+                        );
                     }
                 }
                 tokio::time::sleep(inner.config.poll_interval).await;
@@ -308,6 +386,12 @@ impl SeenRing {
         }
     }
 
+    /// True iff the id is in the ring (the read-only half: the history
+    /// walk asks this to decide whether a page is already behind it).
+    fn contains(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
+
     /// True iff the id was not seen before (and is now remembered).
     fn insert(&mut self, id: String) -> bool {
         if self.set.contains(&id) {
@@ -320,6 +404,47 @@ impl SeenRing {
         }
         self.order.push_back(id.clone());
         self.set.insert(id)
+    }
+}
+
+/// Per-polled-chat poll state: what the walk has read (the seen ring)
+/// and what was read but not yet delivered (chronological).
+struct ChatState {
+    seen: SeenRing,
+    pending: std::collections::VecDeque<ChannelEvent>,
+}
+
+impl ChatState {
+    fn new() -> Self {
+        Self {
+            seen: SeenRing::new(SEEN_RING_CAPACITY),
+            pending: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+/// Delivers pending events, up to `budget` per tick across all chats,
+/// round-robin over the chats (a chat with a backlog never starves
+/// another) and chronological within a chat. The budget is the
+/// subscriber queue bound, so a subscriber that drains once per tick
+/// loses nothing even when every chat carries a backlog.
+fn drain_pending(inner: &Inner, chats: &mut BTreeMap<String, ChatState>, budget: usize) {
+    let mut budget = budget;
+    loop {
+        let mut delivered = 0;
+        for state in chats.values_mut() {
+            if budget == 0 {
+                return;
+            }
+            if let Some(event) = state.pending.pop_front() {
+                fan_out(inner, event);
+                budget -= 1;
+                delivered += 1;
+            }
+        }
+        if delivered == 0 {
+            return;
+        }
     }
 }
 
@@ -348,25 +473,32 @@ fn fan_out(inner: &Inner, event: ChannelEvent) {
     }
 }
 
-/// Pages through the chat history once and maps every surfacing
-/// message to a `ChannelEvent` (newest page last; order within a page
-/// is the API's `ByCreateTimeAsc`).
+/// Pages through the chat history once, newest page first
+/// (`ByCreateTimeDesc`), and stops at the first page whose message ids
+/// are all in the seen ring: everything older was read on an earlier
+/// poll, so reading it again would only spend budget. The walk remembers
+/// the id of everything it reads that never surfaces (the app's own
+/// replies, recalled messages), so a page of only those counts as read
+/// on the next tick; an item without an id cannot be remembered and
+/// never ends the walk. Returns the walk's surfacing events in
+/// chronological order (newest last) *without* marking them seen — the
+/// caller marks what it queues, so a walk that fails partway has marked
+/// nothing it was going to deliver.
 async fn poll_chat(
     inner: &Inner,
     chat_id: &str,
     topic: &str,
+    seen: &mut SeenRing,
 ) -> Result<Vec<ChannelEvent>, ChannelError> {
     let token = channel_token(inner).await?;
     let base = format!("{}{MESSAGES_PATH}", inner.config.api_base);
     let mut events = Vec::new();
     let mut page_token: Option<String> = None;
-    // Hard page bound: a chat with pathological pagination must not
-    // pin the loop forever (honest bounded work per tick).
-    for _ in 0..32 {
+    for _ in 0..MAX_PAGES {
         let mut request = inner.http.get(&base).query(&[
             ("container_id_type", "chat"),
             ("container_id", chat_id),
-            ("sort_type", "ByCreateTimeAsc"),
+            ("sort_type", "ByCreateTimeDesc"),
             ("page_size", &PAGE_SIZE.to_string()),
         ]);
         if let Some(token) = &page_token {
@@ -388,29 +520,50 @@ async fn poll_chat(
             )));
         }
         let data = value.get("data").cloned().unwrap_or(Value::Null);
-        if let Some(items) = data.get("items").and_then(Value::as_array) {
-            for item in items {
-                if let Some(event) = message_to_event(&inner.name, chat_id, topic, item) {
-                    events.push(event);
+        let items: &[Value] = data
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        // Descending order: newest page first, newest message first
+        // within the page.
+        let ids: Vec<&str> = items.iter().filter_map(raw_message_id).collect();
+        if !ids.is_empty() && ids.iter().all(|id| seen.contains(id)) {
+            break;
+        }
+        for item in items {
+            match message_to_event(&inner.name, chat_id, topic, item) {
+                Some(event) => events.push(event),
+                None => {
+                    if let Some(id) = raw_message_id(item) {
+                        seen.insert(id.to_string());
+                    }
                 }
             }
         }
-        match data.get("has_more").and_then(Value::as_bool) {
-            Some(true) => {
-                let next = data
-                    .get("page_token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if next.is_empty() {
-                    return Ok(events); // has_more without a token: stop honestly
-                }
-                page_token = Some(next);
-            }
-            _ => return Ok(events),
+        let has_more = data.get("has_more").and_then(Value::as_bool) == Some(true);
+        let next = data
+            .get("page_token")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !has_more || next.is_empty() {
+            break; // end of history, or has_more without a token: stop honestly
         }
+        page_token = Some(next.to_string());
     }
+    // The walk read newest-first; emit oldest-first.
+    events.reverse();
     Ok(events)
+}
+
+/// The `message_id` of a raw history item, when it carries a usable
+/// one (present and non-empty). Pure; the walk's stop decision and the
+/// mapping share it.
+fn raw_message_id(message: &Value) -> Option<&str> {
+    message
+        .get("message_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
 }
 
 /// Maps one verbatim history-message item to a `ChannelEvent`
@@ -422,10 +575,7 @@ pub fn message_to_event(
     topic: &str,
     message: &Value,
 ) -> Option<ChannelEvent> {
-    let event_id = message.get("message_id").and_then(Value::as_str)?;
-    if event_id.is_empty() {
-        return None;
-    }
+    let event_id = raw_message_id(message)?;
     // Echo guard: the app's own sends never re-enter as input.
     let sender = message.get("sender").cloned().unwrap_or(Value::Null);
     if sender.get("sender_type").and_then(Value::as_str) == Some("app") {
@@ -794,7 +944,7 @@ fn refuse_keyed_delivery(channel: &str, delivery: &ChannelDelivery) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{LarkChannel, LarkConfig, LarkError, SeenRing, message_to_event};
+    use super::{LarkChannel, LarkConfig, LarkError, SeenRing, message_to_event, raw_message_id};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::time::Duration;
@@ -971,5 +1121,15 @@ mod tests {
         assert!(ring.insert("c".into())); // evicts "a"
         assert!(ring.insert("a".into())); // "a" is new again
         assert!(!ring.insert("c".into()));
+        assert!(ring.contains("a") && ring.contains("c"));
+        assert!(!ring.contains("b")); // evicted with the second "a"
+    }
+
+    #[test]
+    fn raw_message_id_needs_a_present_non_empty_id() {
+        assert_eq!(raw_message_id(&json!({"message_id": "om_1"})), Some("om_1"));
+        assert_eq!(raw_message_id(&json!({"message_id": ""})), None);
+        assert_eq!(raw_message_id(&json!({})), None);
+        assert_eq!(raw_message_id(&json!({"message_id": 7})), None);
     }
 }
