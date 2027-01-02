@@ -56,7 +56,12 @@ cargo test --workspace
 The `kian-abi` and `kian-cli` path dependencies point at a sibling clone of `kian-runtime`
 (`../kian-runtime/crates/...`); `kian-store` is a host path dependency and `kian-core` appears
 only in integration tests. That is the development-time shape until the facade's version policy
-is settled. `kian-ext-imessage-bridge` has no path dependency at all and builds independently
+is settled. CI pins that sibling checkout to `KIAN_EXT_KERNEL_PIN` in
+[`.github/workflows/gates.yml`](.github/workflows/gates.yml) (currently
+`50381e5080861250ce07eb49a30077cf662c831f`). To bump it, check out the new kernel SHA, run
+`cargo build --workspace` so `Cargo.lock` records any new kernel dependency, handle any new
+seam variants, then update the pin. The weekly kernel-drift job still builds against kernel
+`main`. `kian-ext-imessage-bridge` has no path dependency at all and builds independently
 (`cargo build -p kian-ext-imessage-bridge --release`), which lets it run as a LaunchAgent on a
 Mac with no kernel checkout.
 

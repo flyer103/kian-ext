@@ -6,10 +6,19 @@
 # kernel at `kian/`, then runs cargo from `kian-ext/`.
 #
 # Kernel ref: the repository variable `KIAN_EXT_KERNEL_REF` (Settings ->
-# Secrets and variables -> Actions -> Variables) pins the kernel revision.
-# Default `main`; while a kernel change is unmerged, set it to that branch.
+# Secrets and variables -> Actions -> Variables) overrides the pin.
+# Default is the explicit kernel SHA below (kian-runtime main as of this
+# pin). The latest kernel tag is v0.8.0, but this workspace already calls
+# post-0.8.0 kernel APIs (`run_memory_rotate`, `LoopOutcome::AwaitingAsync`),
+# so the gates pin a verified SHA rather than that tag or moving `main`.
 # This workspace consumes the kernel extension contract, so it is tested
 # against a named kernel revision, not against whatever is newest.
+#
+# To bump the pin: check out the new kernel SHA beside this repo, run
+# `cargo build --workspace` (no `--locked`) so Cargo.lock records any new
+# kernel dependency, handle any new seam variants, then update
+# `KIAN_EXT_KERNEL_PIN` here. The weekly kernel-drift job keeps tracking
+# kernel `main` so later drift stays visible.
 #
 # Cost policy: a diff that touches no crate (Markdown, LICENSE) cannot break
 # the workspace, so `scope` classifies the diff and the sweep only runs for a
@@ -36,7 +45,7 @@ on:
   workflow_dispatch:
     inputs:
       kian_ref:
-        description: Kernel ref to test against (defaults to the repository variable, then main)
+        description: Kernel ref to test against (defaults to the repository variable, then the pinned SHA)
         required: false
         type: string
 
@@ -50,6 +59,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   NO_PROXY: 127.0.0.1,localhost
+  # kian-runtime main at pin time; bump with Cargo.lock (see header).
+  KIAN_EXT_KERNEL_PIN: "50381e5080861250ce07eb49a30077cf662c831f"
 
 jobs:
   # Classifies the diff: `code=true` unless every changed path is a document.
@@ -104,7 +115,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
-          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || env.KIAN_EXT_KERNEL_PIN }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
           path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
@@ -130,7 +141,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
-          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || env.KIAN_EXT_KERNEL_PIN }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
           path: kian-runtime
       # The harness suites link large test binaries; free the preinstalled
@@ -174,7 +185,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
-          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || env.KIAN_EXT_KERNEL_PIN }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
           path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
@@ -205,7 +216,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
-          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || env.KIAN_EXT_KERNEL_PIN }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
           path: kian-runtime
       - uses: dtolnay/rust-toolchain@stable
@@ -219,8 +230,8 @@ jobs:
         run: cargo test -p kian-ext-host --locked --no-fail-fast -- --test-threads=1
         working-directory: kian-ext
 
-  # Detects drift between this workspace and the kernel: runs against the
-  # kernel ref pinned above without `--locked`, so a kernel version bump or a
+  # Detects drift between this workspace and the kernel: runs against
+  # kernel `main` without `--locked`, so a kernel version bump or a
   # changed seam rebuilds and updates the lock here instead of failing on a
   # stale lock. Scheduled or manual only: a drift failure is a signal to
   # update the pin and the lock in a conscious change, not a per-PR gate.
@@ -237,7 +248,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.KIAN_EXT_KERNEL_REPOSITORY || 'flyer103/kian-runtime' }}
-          ref: ${{ inputs.kian_ref || vars.KIAN_EXT_KERNEL_REF || 'main' }}
+          ref: ${{ inputs.kian_ref || 'main' }}
           token: ${{ secrets.KIAN_EXT_KERNEL_TOKEN || github.token }}
           path: kian-runtime
       - name: Free runner disk space
@@ -254,9 +265,9 @@ jobs:
           env-vars: |
             CARGO_PROFILE_DEV_DEBUG
             CARGO_PROFILE_TEST_DEBUG
-      - name: Build against the pinned kernel
+      - name: Build against kernel main
         run: cargo build --workspace
         working-directory: kian-ext
-      - name: Test against the pinned kernel (serialized)
+      - name: Test against kernel main (serialized)
         run: cargo test --workspace --no-fail-fast -- --test-threads=1
         working-directory: kian-ext
