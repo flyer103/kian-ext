@@ -78,16 +78,20 @@ the peer's completion:
    outcome (table above).
 3. **Successful steps emit no `assistant/attempt`.** The SDK appends
    `request/header` (config + tools, no messages) inside the step *before
-   dispatch* and folds settled request records there; `assistant/attempt`
-   exists only for failed/retried/cancelled attempts and embeds the response
-   stream. The pre-flight rule (no response frame before the step's request
-   bytes) would therefore reject every successful step. The peer satisfies
-   it the only honest way available: it synthesizes the v0
-   `assistant/attempt` at the `request/header` moment (genuinely pre-flight)
-   with a **durable reconstruction** — the header verbatim plus the
-   model-visible surface assembled from the same event stream. The literal
-   provider wire bytes are not observable on the SDK surface; the
-   reconstruction is labeled by `status` and recorded, never invented.
+   dispatch* and folds settled request records there; `request/header` is
+   emitted only when the header changes (later steps of a turn reuse the last
+   durable header), and `assistant/attempt` exists only for
+   failed/retried/cancelled attempts and embeds the response stream. The
+   pre-flight rule (no response frame before the step's request bytes) would
+   therefore reject every successful step. The peer satisfies it the only
+   honest way available: it synthesizes the v0 `assistant/attempt` with a
+   **durable reconstruction** — the header verbatim plus the model-visible
+   surface assembled from the same event stream — at the `request/header`
+   moment for the first step, and before the first response frame
+   (`assistant/message` or `tool/call`) of any later step whose header did
+   not change. The literal provider wire bytes are not observable on the SDK
+   surface; the reconstruction is labeled by `status` and recorded, never
+   invented.
 4. **Synthetic marking rides the producer kind.** dsh marks injected user
    context via `UserMessage.source.kind !== "user"`; the peer translates
    that to the v0 `synthetic: true` payload marker (A6 strip survives).

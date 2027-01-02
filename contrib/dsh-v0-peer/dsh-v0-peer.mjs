@@ -103,6 +103,7 @@ let lastHeader = null; // latest request/header payload (EpochHeader)
 let stepOpen = false;
 let stepToolCalls = 0;
 let pendingStepEnd = null; // {ts}
+let attemptEmitted = false;
 
 // Session lifecycle for the shutdown decision.
 let initialized = false;
@@ -121,6 +122,15 @@ function assembledRequest() {
     header: lastHeader,
     messages: surface.map((m) => ({ ...m })),
   };
+}
+
+function ensureAttempt(ts) {
+  // DSH emits request/header only when the header changes; later steps of a
+  // turn reuse the last durable header. Synthesize the pre-flight attempt
+  // from the durable reconstruction before any response frame of the step.
+  if (!stepOpen || attemptEmitted || !lastHeader) return;
+  attemptEmitted = true;
+  emitSessionEvent('assistant/attempt', { status: 'pre-flight/reconstructed', request: assembledRequest() }, ts);
 }
 
 function flushPendingStepEnd(outcome, toolCalls, ts) {
@@ -207,6 +217,7 @@ function onSessionEvent(event) {
       emitSessionEvent(kind, {}, ts);
       stepOpen = true;
       stepToolCalls = 0;
+      attemptEmitted = false;
       break;
 
     case 'step/end':
@@ -233,6 +244,7 @@ function onSessionEvent(event) {
       break;
 
     case 'assistant/message':
+      ensureAttempt(ts);
       emitSessionEvent(kind, { content: data.message?.content }, ts);
       surface.push({ role: 'assistant', content: data.message?.content });
       break;
@@ -241,10 +253,12 @@ function onSessionEvent(event) {
       // A failed/retried/cancelled attempt that committed no message.
       // The SDK embeds the response stream only; the request bytes are
       // the same durable reconstruction as the pre-flight synthesis.
+      attemptEmitted = true;
       emitSessionEvent(kind, { status: 'settled-without-message', request: assembledRequest() }, ts);
       break;
 
     case 'tool/call':
+      ensureAttempt(ts);
       emitSessionEvent(
         kind,
         { id: data.callId, name: data.name, arguments: data.arguments },
@@ -276,6 +290,7 @@ function onSessionEvent(event) {
       // here so persist-what-you-send holds across the boundary.
       lastHeader = data.header;
       if (stepOpen) {
+        attemptEmitted = true;
         emitSessionEvent(
           'assistant/attempt',
           { status: `pre-flight/${data.reason ?? 'unknown'}`, request: assembledRequest() },
