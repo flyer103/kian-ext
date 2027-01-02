@@ -1389,7 +1389,17 @@ async fn bye_and_kill9_offline_watchdog_park_redrive_prefix() {
         1,
         "no duplicate execution across the park/re-drive: {leave2:?}"
     );
-    let row = exec_queue_status(&fx, "call-exec-leave-2").await;
+    // The marker is the endpoint-side execution witness; the queue row
+    // settles `done` only after the result is recorded, so poll rather
+    // than racing that write.
+    let mut row = None;
+    for _ in 0..2_400 {
+        row = exec_queue_status(&fx, "call-exec-leave-2").await;
+        if row.as_deref() == Some("done") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     assert_eq!(
         row.as_deref(),
         Some("done"),

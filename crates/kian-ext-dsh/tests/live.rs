@@ -167,6 +167,11 @@ async fn live_dsh_smoke_env_gated() {
         Some(LoopOutcome::SoftFailed { reason }) => {
             eprintln!("live dsh run surfaced an honest failure: {reason}");
         }
+        // A worker with live async jobs parks as awaiting_input (ADR-138);
+        // that is a resumable end, not a fabricated completion.
+        Some(LoopOutcome::AwaitingAsync) => {
+            eprintln!("live dsh run parked awaiting async job completion");
+        }
         other => panic!("live dsh run ended without an honest outcome: {other:?}"),
     }
 }
@@ -300,6 +305,12 @@ async fn live_dsh_peer_positive_env_gated() {
         }
         LoopOutcome::AwaitingBudget { budget } => {
             eprintln!("live peer paused on the token budget gate: {budget}");
+        }
+        LoopOutcome::AwaitingAsync => {
+            // ADR-138: live async jobs end the drain `awaiting_input`
+            // (resumable). The async completion admits to the same
+            // session; this is a park, not a settle or a failure.
+            eprintln!("live peer parked awaiting async job completion");
         }
         LoopOutcome::SoftFailed { reason } => {
             // The peer's ready handshake is the floor for any failure
